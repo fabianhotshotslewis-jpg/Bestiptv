@@ -1,0 +1,49 @@
+{
+  "name": "islandview",
+  "version": "1.0.0",
+  "description": "IslandView IPTV player",
+  "main": "electron/main.js",
+  "scripts": {
+    "start": "electron .",
+    "build:win": "electron-builder --win nsis portable --x64",
+    "android:sync": "cap sync android"
+  },
+  "author": "Fabian Lewis",
+  "license": "UNLICENSED",
+  "dependencies": {
+    "@capacitor/app": "^8.1.2",
+    "@capacitor/core": "^8.6.3",
+    "hls.js": "^1.7.5",
+    "mpegts.js": "^1.8.2"
+  },
+  "devDependencies": {
+    "@capacitor/android": "^8.6.3",
+    "@capacitor/cli": "^8.6.3",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
+  },
+  "private": true,
+  "build": {
+    "appId": "com.fabianlewis.islandview",
+    "productName": "IslandView",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "electron/**",
+      "www/**",
+      "build/icon.png",
+      "package.json"
+    ],
+    "win": {
+      "icon": "build/icon.png",
+      "artifactName": "IslandView-${version}-${target}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true
+    }
+  }
+}

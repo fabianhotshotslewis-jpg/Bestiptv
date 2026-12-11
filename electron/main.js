@@ -1,0 +1,68 @@
+// IslandView desktop shell (Windows). Loads the shared app and handles recording.
+const { app, BrowserWindow, ipcMain, shell, Menu } = require('electron');
+const path = require('path'), fs = require('fs'), http = require('http'), https = require('https');
+
+let win, rec = null;
+const recDir = () => path.join(app.getPath('videos'), 'IslandView');
+
+function createWindow(){
+  Menu.setApplicationMenu(null);
+  win = new BrowserWindow({
+    width: 1280, height: 760, minWidth: 900, minHeight: 560, backgroundColor: '#0d1117',
+    icon: path.join(__dirname, '..', 'build', 'icon.png'), title: 'IslandView',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      // IPTV servers don't send browser permission headers; this lets the app talk to them directly
+      webSecurity: false,
+      autoplayPolicy: 'no-user-gesture-required'
+    }
+  });
+  win.loadFile(path.join(__dirname, '..', 'www', 'index.html'));
+  win.webContents.on('before-input-event', (e, input) => {
+    if(input.type === 'keyDown' && input.key === 'F11') win.setFullScreen(!win.isFullScreen());
+  });
+}
+
+function stopRec(error){
+  if(!rec) return;
+  const r = rec; rec = null;
+  try{ r.req.destroy(); }catch(e){}
+  try{ r.file.end(); }catch(e){}
+  if(error && win && !win.isDestroyed()) win.webContents.send('rec-ended', { error });
+}
+
+function fetchStream(url, hops, cb){
+  const mod = url.startsWith('https') ? https : http;
+  const req = mod.get(url, { headers: { 'User-Agent': 'IslandView/1.0' } }, res => {
+    if(res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && hops < 5){
+      res.resume(); return fetchStream(new URL(res.headers.location, url).toString(), hops + 1, cb);
+    }
+    cb(null, res, req);
+  });
+  req.on('error', err => cb(err));
+  return req;
+}
+
+ipcMain.handle('rec-start', async (e, { url, file }) => {
+  stopRec();
+  fs.mkdirSync(recDir(), { recursive: true });
+  const target = path.join(recDir(), file);
+  return new Promise(resolve => {
+    fetchStream(url, 0, (err, res, req) => {
+      if(err) return resolve({ ok: false, error: err.message });
+      if(res.statusCode !== 200){ res.resume(); return resolve({ ok: false, error: 'Server replied ' + res.statusCode }); }
+      const out = fs.createWriteStream(target);
+      rec = { req, file: out, target };
+      res.pipe(out);
+      res.on('end', () => stopRec('the channel stopped sending'));
+      res.on('error', er => stopRec(er.message));
+      resolve({ ok: true, path: target });
+    });
+  });
+});
+ipcMain.handle('rec-stop', async () => { stopRec(); return { ok: true }; });
+ipcMain.handle('rec-open', async () => { fs.mkdirSync(recDir(), { recursive: true }); shell.openPath(recDir()); });
+
+app.whenReady().then(createWindow);
+app.on('window-all-closed', () => { stopRec(); app.quit(); });

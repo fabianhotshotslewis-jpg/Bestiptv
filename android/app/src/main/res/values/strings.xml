@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">IslandView</string>
+    <string name="title_activity_main">IslandView</string>
+    <string name="package_name">com.fabianlewis.islandview</string>
+    <string name="custom_url_scheme">com.fabianlewis.islandview</string>
+</resources>

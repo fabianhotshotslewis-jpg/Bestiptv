@@ -1,0 +1,8 @@
+{
+  "appId": "com.fabianlewis.islandview",
+  "appName": "IslandView",
+  "webDir": "www",
+  "server": { "androidScheme": "http", "cleartext": true },
+  "android": { "allowMixedContent": true },
+  "plugins": { "CapacitorHttp": { "enabled": true } }
+}
