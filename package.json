@@ -36,14 +36,17 @@
       "package.json"
     ],
     "win": {
-      "icon": "build/icon.png",
-      "artifactName": "IslandView-${version}-${target}.${ext}"
+      "icon": "build/icon.png"
     },
     "nsis": {
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": true
+      "createDesktopShortcut": true,
+      "artifactName": "IslandView-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "IslandView-Portable-${version}.${ext}"
     }
   }
 }
