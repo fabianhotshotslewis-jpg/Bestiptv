@@ -1,6 +1,11 @@
 package com.fabianlewis.islandview;
 
 import android.app.Activity;
+import android.app.PictureInPictureParams;
+import android.content.pm.PackageManager;
+import android.content.res.Configuration;
+import android.os.Build;
+import android.util.Rational;
 import android.content.Intent;
 import android.graphics.Color;
 import android.os.Bundle;
@@ -21,6 +26,7 @@ import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.ui.PlayerView;
@@ -36,7 +42,8 @@ public class PlayerActivity extends Activity {
     private TextView banner;
     private JSONArray items;
     private int index;
-    private boolean live, triedAlt, ended;
+    private boolean live, triedAlt, ended, pipEnded;
+    private int retries;
     private String error;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable hideBanner = () -> banner.setVisibility(View.GONE);
@@ -78,13 +85,24 @@ public class PlayerActivity extends Activity {
                 .setConnectTimeoutMs(15000)
                 .setReadTimeoutMs(20000)
                 .setUserAgent("IslandView/1.0 (Linux; Android)");
+        // bigger buffer = fewer stalls on IPTV streams
+        DefaultLoadControl load = new DefaultLoadControl.Builder()
+                .setBufferDurationsMs(20000, 60000, 2500, 6000)
+                .build();
         player = new ExoPlayer.Builder(this)
+                .setLoadControl(load)
                 .setMediaSourceFactory(new DefaultMediaSourceFactory(this).setDataSourceFactory(http))
                 .build();
         view.setPlayer(player);
         player.addListener(new Player.Listener() {
             @Override public void onPlayerError(PlaybackException e) {
                 String url = currentUrl();
+                // a dropped connection: reconnect a few times before anything else
+                if (retries < 3 && e.errorCode >= 2000 && e.errorCode < 3000) {
+                    retries++;
+                    handler.postDelayed(() -> { if (player != null) prepare(url, 0); }, 1500);
+                    return;
+                }
                 // try the other stream type once (HLS <-> MPEG-TS) before giving up
                 if (!triedAlt && url != null && (url.endsWith(".m3u8") || url.endsWith(".ts"))) {
                     triedAlt = true;
@@ -97,7 +115,7 @@ public class PlayerActivity extends Activity {
             }
             @Override public void onPlaybackStateChanged(int state) {
                 if (state == Player.STATE_ENDED && !live) { ended = true; finishWithResult(); }
-                if (state == Player.STATE_READY) error = null;
+                if (state == Player.STATE_READY) { error = null; retries = 0; }
             }
         });
         load(index, start);
@@ -158,6 +176,31 @@ public class PlayerActivity extends Activity {
         return view.dispatchKeyEvent(e) || super.dispatchKeyEvent(e);
     }
 
+    // Home button while watching: keep playing in a small corner window
+    @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && player != null && player.isPlaying()
+                && getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
+            try {
+                enterPictureInPictureMode(new PictureInPictureParams.Builder().setAspectRatio(new Rational(16, 9)).build());
+            } catch (Exception ignored) { }
+        }
+    }
+
+    @Override
+    public void onPictureInPictureModeChanged(boolean inPip, Configuration cfg) {
+        super.onPictureInPictureModeChanged(inPip, cfg);
+        view.setUseController(!inPip);
+        if (inPip) banner.setVisibility(View.GONE); else pipEnded = true;
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        pipEnded = false;
+    }
+
     @Override
     public void onBackPressed() { finishWithResult(); }
 
@@ -178,6 +221,8 @@ public class PlayerActivity extends Activity {
     @Override
     protected void onStop() {
         super.onStop();
+        // closing the corner window ends playback and returns to the app
+        if (pipEnded && !isFinishing()) { finishWithResult(); return; }
         if (player != null && !isFinishing()) player.pause();
     }
 

@@ -5,7 +5,7 @@ Personal IPTV player for Xtream Codes subscriptions. Runs on Android phones, tab
 ## Download
 Every push to `main` builds fresh installers. Open **Releases** and grab:
 - `IslandView-Android.apk` for phone, tablet, Android TV or Firestick
-- `IslandView-Setup-1.0.0.exe` for a normal Windows install, or `IslandView-Portable-1.0.0.exe` to run without installing
+- `IslandView-Setup-(version).exe` for a normal Windows install, or `IslandView-Portable-(version).exe` to run without installing
 
 ## Features
 - Sign in with server address, username and password (stored only on the device)

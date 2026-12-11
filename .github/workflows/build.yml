@@ -53,6 +53,6 @@ jobs:
           make_latest: true
           body: |
             **Android (phone, tablet, Android TV, Firestick):** IslandView-Android.apk
-            **Windows installer:** IslandView-Setup-1.0.0.exe
-            **Windows, no install needed:** IslandView-Portable-1.0.0.exe
+            **Windows installer:** IslandView-Setup-(version).exe
+            **Windows, no install needed:** IslandView-Portable-(version).exe
           files: out/*

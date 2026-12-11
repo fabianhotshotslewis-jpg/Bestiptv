@@ -101,6 +101,15 @@ details.help p{color:var(--muted);margin-top:6px}
 /* player */
 #player{position:fixed;inset:0;background:#000;z-index:30}
 #player video{width:100%;height:100%;background:#000}
+#player.mini{inset:auto;right:16px;bottom:16px;width:min(480px,40vw);aspect-ratio:16/9;border:2px solid var(--accent);border-radius:12px;overflow:hidden;box-shadow:0 10px 30px rgba(0,0,0,.6);z-index:15}
+#player.mini #osd,#player.mini #recDot{display:none}
+#miniBar{display:none;position:absolute;left:0;right:0;top:0;align-items:center;gap:6px;padding:6px;background:#000c}
+#player.mini #miniBar{display:flex}
+#miniBar span{flex:1;font-weight:700;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-left:4px}
+#miniBar button{background:var(--accent);color:#1a1200;border:0;border-radius:6px;padding:5px 10px;font-weight:700}
+#miniBar button.x{background:var(--bad);color:#fff}
+#player.mini #pMsg{font-size:12px;padding:6px 10px}
+@media (max-width:760px){#player.mini{width:62vw;right:8px;bottom:8px}}
 #osd{position:absolute;left:0;right:0;bottom:0;padding:18px 22px;background:linear-gradient(transparent,rgba(0,0,0,.92));transition:opacity .25s}
 #osd.off{opacity:0;pointer-events:none}
 #osdTitle{font-size:20px;font-weight:700}
@@ -171,6 +180,7 @@ details.help p{color:var(--muted);margin-top:6px}
 <div id="player" class="hide">
   <video id="vid" playsinline></video>
   <div id="recDot" class="hide">● REC</div>
+  <div id="miniBar"><span id="miniTitle"></span><button class="f" id="mExpand">⤢ Expand</button><button class="f x" id="mClose">✕</button></div>
   <div id="pMsg" class="hide"></div>
   <div id="osd">
     <div id="osdTitle"></div>
@@ -184,6 +194,7 @@ details.help p{color:var(--muted);margin-top:6px}
       <button class="btn alt f" id="pNext">▼ Next channel</button>
       <button class="btn alt f" id="pFav">☆ Favourite</button>
       <button class="btn rec f hide" id="pRec">● Record</button>
+      <button class="btn alt f" id="pMini">▭ Small screen</button>
       <button class="btn alt f" id="pFull">⛶ Full screen</button>
     </div>
   </div>
@@ -321,7 +332,7 @@ function go(v, opts){
 }
 function push(fn){ S.stack.push(fn); fn(); }
 function back(){
-  if(!$('#player').classList.contains('hide')) return closePlayer();
+  if(!$('#player').classList.contains('hide') && !$('#player').classList.contains('mini')) return closePlayer();
   if(!$('#login').classList.contains('hide')) return false;
   if(!$('#cats').classList.contains('mclosed') && innerWidth <= 760){ $('#cats').classList.add('mclosed'); return true; }
   if(S.stack.length > 1){ S.stack.pop(); S.stack[S.stack.length-1](); return true; }
@@ -404,7 +415,8 @@ function drawChannels(){
 async function showChInfo(s){
   const I = $('#chInfo'); if(!I) return;
   const req = ++infoReq, fav = S.fav.live.includes(String(s.stream_id));
-  I.innerHTML = `${S.prefs.preview && !IS_NATIVE ? '<video id="preview" muted playsinline></video>' : ''}
+  const pv = S.prefs.preview && !IS_NATIVE && !P;
+  I.innerHTML = `${pv ? '<video id="preview" muted playsinline></video>' : ''}
     <h3>${esc(s.name)}</h3>
     <div style="margin:6px 0 10px">
       <button class="btn f" id="ciPlay">▶ Watch</button>
@@ -413,7 +425,7 @@ async function showChInfo(s){
     <div id="ciEpg" class="loading">Loading guide…</div>`;
   $('#ciPlay').onclick = () => playLive(liveList.indexOf(s));
   $('#ciFav').onclick = () => { toggleFav('live', s.stream_id); showChInfo(s); drawChannelsKeepFocus(); };
-  if(S.prefs.preview && !IS_NATIVE) startPreview(s);
+  if(pv) startPreview(s);
   const archive = +s.tv_archive === 1;
   let list = archive ? await fullEpg(s.stream_id) : await shortEpg(s.stream_id, 10);
   if(req !== infoReq) return;
@@ -654,7 +666,7 @@ async function renderSettings(){
     <div id="hideList" class="loading">Loading…</div>
   </div>
   <div class="box"><details class="help"><summary class="f">Remote control & keyboard keys</summary>
-    <p>Arrows move around. OK/Enter selects. Back/Esc goes back. While watching live TV: Up/Down changes channel. While watching a movie: Left/Right skips 10 seconds, OK pauses.</p></details></div>`;
+    <p>Arrows move around. OK/Enter selects. ▭ Small screen keeps the picture playing in a corner while you browse; ⤢ Expand brings it back. Back/Esc goes back. While watching live TV: Up/Down changes channel. While watching a movie: Left/Right skips 10 seconds, OK pauses.</p></details></div>`;
   $('#sOut').onclick = () => { store.set('cfg', null); S.cfg = null; S.data = {}; showLogin(); };
   $('#sRefresh').onclick = () => { S.data = {}; S.epg = {}; toast('Lists will reload'); go('live'); };
   C.querySelectorAll('[data-fmt]').forEach(b => b.onclick = () => { S.prefs.format = b.dataset.fmt; savePrefs(); renderSettings(); });
@@ -680,7 +692,7 @@ async function renderSettings(){
 }
 
 /* ================= PLAYER ================= */
-let P = null, hls = null, ts = null, osdTimer = null;
+let P = null, hls = null, ts = null, osdTimer = null, stallTimer = null;
 function destroyEngines(){
   if(hls){ try{ hls.destroy(); }catch(e){} hls = null; }
   if(ts){ try{ ts.destroy(); }catch(e){} ts = null; }
@@ -689,11 +701,14 @@ function destroyEngines(){
 function attachMedia(v, url, keep){
   const isTs = /\.ts(\?|$)/i.test(url), isHls = /\.m3u8(\?|$)/i.test(url);
   if(isHls && window.Hls && Hls.isSupported()){
-    const h = new Hls({maxBufferLength: 30, enableWorker: true});
+    // tuned for smooth IPTV: keep a healthy buffer instead of chasing low delay
+    const h = new Hls({enableWorker:true, lowLatencyMode:false, liveSyncDurationCount:4, liveMaxLatencyDurationCount:15,
+      maxBufferLength:60, maxMaxBufferLength:120, backBufferLength:30, abrEwmaDefaultEstimate:5e6, startFragPrefetch:true,
+      manifestLoadingMaxRetry:4, levelLoadingMaxRetry:6, fragLoadingMaxRetry:8, nudgeMaxRetry:10});
     h.loadSource(url); h.attachMedia(v); keep(h, 'hls'); return h;
   }
   if(isTs && window.mpegts && mpegts.isSupported()){
-    const m = mpegts.createPlayer({type:'mpegts', isLive:true, url}, {enableStashBuffer:false, liveBufferLatencyChasing:true});
+    const m = mpegts.createPlayer({type:'mpegts', isLive:true, url}, {enableStashBuffer:true, stashInitialSize:512*1024, lazyLoad:false, liveBufferLatencyChasing:false, autoCleanupSourceBuffer:true});
     m.attachMediaElement(v); m.load(); keep(m, 'ts'); return m;
   }
   v.src = url; keep(null); return null;
@@ -704,6 +719,8 @@ async function openPlayer(o){
   if(NP){ return openNative(o); }
   const v = $('#vid');
   $('#player').classList.remove('hide');
+  $('#player').classList.toggle('mini', !!S.prefs.mini);
+  $('#miniTitle').textContent = o.title;
   $('#osdTitle').textContent = o.title; $('#osdSub').textContent = o.sub || '';
   $('#pMsg').classList.add('hide');
   const live = o.kind === 'live';
@@ -716,15 +733,31 @@ async function openPlayer(o){
   $('#tDur').textContent = live && !o.catchup ? 'LIVE' : '';
   destroyEngines();
   v.removeAttribute('src');
-  let triedAlt = false;
+  let triedAlt = false, curUrl = o.url, netTries = 0, mediaTries = 0;
   const start = url => {
+    curUrl = url;
     destroyEngines();
     attachMedia(v, url, (eng, kind) => {
-      if(kind === 'hls'){ hls = eng; eng.on(Hls.Events.ERROR, (e, d) => { if(d.fatal) fail(); }); }
-      if(kind === 'ts'){ ts = eng; eng.on(mpegts.Events.ERROR, fail); }
+      if(kind === 'hls'){ hls = eng; eng.on(Hls.Events.ERROR, (e, d) => {
+        if(!d.fatal) return;
+        // recover from hiccups before giving up on the stream
+        if(d.type === Hls.ErrorTypes.NETWORK_ERROR && netTries++ < 4){ setTimeout(() => eng.startLoad(), 1000); return; }
+        if(d.type === Hls.ErrorTypes.MEDIA_ERROR && mediaTries++ < 3){ eng.recoverMediaError(); return; }
+        fail();
+      }); }
+      if(kind === 'ts'){ ts = eng; eng.on(mpegts.Events.ERROR, () => { if(netTries++ < 4){ setTimeout(() => start(curUrl), 1500); return; } fail(); }); }
     });
     v.play().catch(() => {});
   };
+  // watchdog: if the picture freezes for 12s while not paused, restart the stream
+  clearInterval(stallTimer);
+  let lastT = -1, stuck = 0;
+  stallTimer = setInterval(() => {
+    if(!P || v.paused || v.ended) { stuck = 0; return; }
+    if(Math.abs(v.currentTime - lastT) < 0.05){ if((stuck += 2) >= 12){ stuck = 0; netTries = 0; msg('Reconnecting…', true); start(curUrl); } }
+    else stuck = 0;
+    lastT = v.currentTime;
+  }, 2000);
   const fail = () => {
     // live: switch stream type once before giving up; catch-up: try .ts
     if(!triedAlt && o.alt){ triedAlt = true; msg('Trying another stream type…'); start(o.alt); return; }
@@ -748,12 +781,14 @@ async function openPlayer(o){
 }
 function msg(t, transient){ const m = $('#pMsg'); m.textContent = t; m.classList.remove('hide'); if(transient){ clearTimeout(m._h); m._h = setTimeout(() => m.classList.add('hide'), 4000); } }
 function closePlayer(){
-  const v = $('#vid');
+  const v = $('#vid'), wasMini = $('#player').classList.contains('mini');
+  clearInterval(stallTimer);
   destroyEngines(); v.pause(); v.removeAttribute('src'); v.load();
   $('#player').classList.add('hide');
   if(document.fullscreenElement) document.exitFullscreen().catch(()=>{});
   store.set('resume', S.resume);
   const p = P; P = null;
+  if(wasMini) return true;
   if(S.view === 'live' && p && p.kind === 'live') drawChannels();
   else if(S.stack.length) S.stack[S.stack.length-1]();
   return true;
@@ -774,6 +809,15 @@ $('#pPlay').onclick = () => { const v = $('#vid'); if(v.paused){ v.play(); $('#p
 $('#pPrev').onclick = () => zap(-1);
 $('#pNext').onclick = () => zap(1);
 $('#pFav').onclick = () => { if(!P || !P.favKind) return; toggleFav(P.favKind, P.favId); $('#pFav').textContent = S.fav[P.favKind].includes(String(P.favId)) ? '★ Favourite' : '☆ Favourite'; };
+function setMini(on){
+  S.prefs.mini = on; savePrefs();
+  $('#player').classList.toggle('mini', on);
+  if(document.fullscreenElement) document.exitFullscreen().catch(()=>{});
+  if(on){ (document.querySelector('#content .f') || document.body).focus(); } else { showOsd(); $('#pPlay').focus(); }
+}
+$('#pMini').onclick = () => setMini(true);
+$('#mExpand').onclick = () => setMini(false);
+$('#mClose').onclick = () => closePlayer();
 $('#pFull').onclick = () => { const el = $('#player'); if(document.fullscreenElement) document.exitFullscreen(); else if(el.requestFullscreen) el.requestFullscreen().catch(()=>{}); };
 $('#seek').oninput = () => { const v = $('#vid'); if(isFinite(v.duration)) v.currentTime = $('#seek').value/1000*v.duration; };
 $('#vid').onclick = () => { showOsd(); };
@@ -824,7 +868,7 @@ async function openNative(o){
 
 /* ================= remote / keyboard navigation ================= */
 function visibleFocusables(){
-  const root = !$('#player').classList.contains('hide') ? $('#player') : !$('#login').classList.contains('hide') ? $('#login') : document;
+  const root = !$('#player').classList.contains('hide') && !$('#player').classList.contains('mini') ? $('#player') : !$('#login').classList.contains('hide') ? $('#login') : document;
   return [...root.querySelectorAll('.f')].filter(el => { if(el.closest('.hide')) return false; const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; });
 }
 function focusFirst(scope){ const el = [...(scope||document).querySelectorAll('.f')].find(x => !x.closest('.hide')); if(el && kbMode) el.focus({preventScroll:false}); }
@@ -860,7 +904,7 @@ function moveFocus(dir){
 document.addEventListener('keydown', e => {
   const k = e.key, inInput = e.target.tagName === 'INPUT' && e.target.type !== 'range';
   if(k.startsWith('Arrow') || k === 'Enter'){ kbMode = true; document.body.classList.add('kbm'); }
-  const playing = P && !$('#player').classList.contains('hide');
+  const playing = P && !$('#player').classList.contains('hide') && !$('#player').classList.contains('mini');
   if(playing){
     const v = $('#vid'), osdOff = $('#osd').classList.contains('off');
     if(k === 'Escape' || k === 'Backspace' || k === 'GoBack' || k === 'BrowserBack'){ e.preventDefault(); closePlayer(); return; }
