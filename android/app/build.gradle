@@ -16,8 +16,21 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    // one permanent key so every new build installs over the old one
+    signingConfigs {
+        islandview {
+            storeFile file('islandview.jks')
+            storePassword '540f9a6e9a0f1c444a7f0cbd'
+            keyAlias 'islandview'
+            keyPassword '540f9a6e9a0f1c444a7f0cbd'
+        }
+    }
     buildTypes {
+        debug {
+            signingConfig signingConfigs.islandview
+        }
         release {
+            signingConfig signingConfigs.islandview
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }

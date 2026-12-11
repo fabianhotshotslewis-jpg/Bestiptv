@@ -21,8 +21,8 @@ jobs:
       - run: npx cap sync android
       - name: Build APK
         working-directory: android
-        run: chmod +x gradlew && ./gradlew assembleDebug --no-daemon
-      - run: cp android/app/build/outputs/apk/debug/app-debug.apk IslandView-Android.apk
+        run: chmod +x gradlew && ./gradlew assembleRelease --no-daemon
+      - run: cp android/app/build/outputs/apk/release/app-release.apk IslandView-Android.apk
       - uses: actions/upload-artifact@v4
         with: { name: IslandView-Android, path: IslandView-Android.apk }
 
