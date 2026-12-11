@@ -101,15 +101,25 @@ details.help p{color:var(--muted);margin-top:6px}
 /* player */
 #player{position:fixed;inset:0;background:#000;z-index:30}
 #player video{width:100%;height:100%;background:#000}
-#player.mini{inset:auto;right:16px;bottom:16px;width:min(480px,40vw);aspect-ratio:16/9;border:2px solid var(--accent);border-radius:12px;overflow:hidden;box-shadow:0 10px 30px rgba(0,0,0,.6);z-index:15}
-#player.mini #osd,#player.mini #recDot{display:none}
-#miniBar{display:none;position:absolute;left:0;right:0;top:0;align-items:center;gap:6px;padding:6px;background:#000c}
-#player.mini #miniBar{display:flex}
-#miniBar span{flex:1;font-weight:700;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-left:4px}
-#miniBar button{background:var(--accent);color:#1a1200;border:0;border-radius:6px;padding:5px 10px;font-weight:700}
-#miniBar button.x{background:var(--bad);color:#fff}
-#player.mini #pMsg{font-size:12px;padding:6px 10px}
-@media (max-width:760px){#player.mini{width:62vw;right:8px;bottom:8px}}
+/* half-screen dock: video on top (phone) or on the right (TV / PC), app stays usable */
+#dock{display:none;background:var(--panel);border-bottom:1px solid var(--line)}
+body.docked #dock{display:flex;flex-direction:column;flex-shrink:0}
+#dockVideo{width:100%;aspect-ratio:16/9;background:#000;flex-shrink:0}
+#dockInfo{padding:10px 12px;overflow-y:auto;min-height:0}
+#dockInfo .dt{font-weight:700;font-size:16px}
+#dockInfo .ds{color:var(--muted);font-size:13px;margin:2px 0 8px}
+#dockBtns{display:flex;flex-wrap:wrap;gap:6px}
+#dockBtns .btn{margin:0;padding:8px 12px}
+#dockEpg{margin-top:12px}
+#player.docked{inset:auto;z-index:6}
+#player.docked #osd,#player.docked #recDot{display:none}
+#player.docked #pMsg{font-size:13px;padding:8px 12px}
+@media (min-width:761px){
+  body.docked #dock{position:fixed;right:0;top:var(--toph,58px);bottom:0;width:42vw;border-left:1px solid var(--line);border-bottom:0;z-index:5}
+  body.docked #main{margin-right:42vw}
+  body.docked #chInfo{display:none}
+}
+@media (max-width:760px){ #dockEpg{display:none} #dockInfo{padding:8px 10px} #dockInfo .dt{font-size:15px} }
 #osd{position:absolute;left:0;right:0;bottom:0;padding:18px 22px;background:linear-gradient(transparent,rgba(0,0,0,.92));transition:opacity .25s}
 #osd.off{opacity:0;pointer-events:none}
 #osdTitle{font-size:20px;font-weight:700}
@@ -132,6 +142,7 @@ details.help p{color:var(--muted);margin-top:6px}
   .tab{white-space:nowrap;padding:6px 12px}
   #search{min-width:150px;width:150px}
   #chInfo{max-height:48%}
+  #chInfo:not(.open){display:none}
   .chi{display:inline-block!important}
   .grid{grid-template-columns:repeat(auto-fill,minmax(105px,1fr))}
   #detail .poster{width:140px}
@@ -153,6 +164,7 @@ details.help p{color:var(--muted);margin-top:6px}
     <button class="tab f" data-v="settings">Settings</button>
     <input id="search" class="f" placeholder="Search…" autocomplete="off">
   </div>
+  <div id="dock"><div id="dockVideo"></div><div id="dockInfo"></div></div>
   <div id="main">
     <div id="cats" class="col mclosed"></div>
     <div id="content" class="col"></div>
@@ -180,7 +192,6 @@ details.help p{color:var(--muted);margin-top:6px}
 <div id="player" class="hide">
   <video id="vid" playsinline></video>
   <div id="recDot" class="hide">● REC</div>
-  <div id="miniBar"><span id="miniTitle"></span><button class="f" id="mExpand">⤢ Expand</button><button class="f x" id="mClose">✕</button></div>
   <div id="pMsg" class="hide"></div>
   <div id="osd">
     <div id="osdTitle"></div>
@@ -188,13 +199,13 @@ details.help p{color:var(--muted);margin-top:6px}
     <input id="seek" type="range" min="0" max="1000" value="0" class="f">
     <div id="osdTimes"><span id="tCur">0:00</span><span id="tDur"></span></div>
     <div style="margin-top:8px">
-      <button class="btn alt f" id="pBack">◀ Back</button>
+      <button class="btn alt f" id="pBack">◀ Half screen</button>
       <button class="btn f" id="pPlay">Pause</button>
       <button class="btn alt f" id="pPrev">▲ Prev channel</button>
       <button class="btn alt f" id="pNext">▼ Next channel</button>
       <button class="btn alt f" id="pFav">☆ Favourite</button>
       <button class="btn rec f hide" id="pRec">● Record</button>
-      <button class="btn alt f" id="pMini">▭ Small screen</button>
+      <button class="btn rec f" id="pClose">✕ Close</button>
       <button class="btn alt f" id="pFull">⛶ Full screen</button>
     </div>
   </div>
@@ -332,12 +343,13 @@ function go(v, opts){
 }
 function push(fn){ S.stack.push(fn); fn(); }
 function back(){
-  if(!$('#player').classList.contains('hide') && !$('#player').classList.contains('mini')) return closePlayer();
+  if(P && P.full){ goFull(false); return true; }
   if(!$('#login').classList.contains('hide')) return false;
   if(!$('#cats').classList.contains('mclosed') && innerWidth <= 760){ $('#cats').classList.add('mclosed'); return true; }
   if(S.stack.length > 1){ S.stack.pop(); S.stack[S.stack.length-1](); return true; }
   if(S.stack.length === 1){ S.stack = []; render(); return true; }
   if(S.view !== 'live'){ go('live'); return true; }
+  if(P){ closePlayer(); return true; }
   return false;
 }
 async function render(){
@@ -402,8 +414,8 @@ function drawChannels(){
     </button>`).join('') + (liveList.length > max ? `<div class="empty">Showing ${max} of ${liveList.length}. Use search to find more.</div>` : '');
   L.querySelectorAll('.ch').forEach(b => {
     const s = liveList[+b.dataset.i];
-    b.onclick = ev => { if(ev.target.dataset.info){ ev.stopPropagation(); showChInfo(s); $('#chInfo').scrollIntoView({block:'start'}); return; } playLive(+b.dataset.i); };
-    b.onfocus = () => { clearTimeout(b._t); b._t = setTimeout(() => showChInfo(s), 350); };
+    b.onclick = ev => { if(ev.target.dataset.info){ ev.stopPropagation(); $('#chInfo').classList.add('open'); showChInfo(s); $('#chInfo').scrollIntoView({block:'start'}); return; } playLive(+b.dataset.i); };
+    b.onfocus = () => { if(innerWidth <= 760) return; clearTimeout(b._t); b._t = setTimeout(() => showChInfo(s), 350); };
     b.onmouseenter = b.onfocus;
   });
   // fill "now playing" for the first visible channels
@@ -654,6 +666,7 @@ async function renderSettings(){
   </div>
   <div class="box"><h3>Playback</h3>
     <div class="row"><span>Live stream type</span><span><button class="tog f ${S.prefs.format==='m3u8'?'on':''}" data-fmt="m3u8">HLS</button> <button class="tog f ${S.prefs.format==='ts'?'on':''}" data-fmt="ts">MPEG-TS</button></span></div>
+    <div class="row"><span>Start videos in full screen</span><button class="tog f ${S.prefs.startFull?'on':''}" id="sFull">${S.prefs.startFull?'On':'Off'}</button></div>
     ${!IS_NATIVE ? `<div class="row"><span>Channel preview in list</span><button class="tog f ${S.prefs.preview?'on':''}" id="sPrev">${S.prefs.preview?'On':'Off'}</button></div>` : ''}
     <details class="help"><summary class="f">Which stream type should I pick?</summary><p>HLS works with most providers and is the default. If channels buffer a lot or won't start, try MPEG-TS. Changing this doesn't affect movies or series.</p></details>
   </div>
@@ -666,10 +679,11 @@ async function renderSettings(){
     <div id="hideList" class="loading">Loading…</div>
   </div>
   <div class="box"><details class="help"><summary class="f">Remote control & keyboard keys</summary>
-    <p>Arrows move around. OK/Enter selects. ▭ Small screen keeps the picture playing in a corner while you browse; ⤢ Expand brings it back. Back/Esc goes back. While watching live TV: Up/Down changes channel. While watching a movie: Left/Right skips 10 seconds, OK pauses.</p></details></div>`;
+    <p>Arrows move around. OK/Enter selects. Videos start in half screen so you can keep browsing. ⛶ Full screen enlarges the picture; Back returns to half screen, and ✕ Close stops it. Back/Esc goes back. While watching live TV: Up/Down changes channel. While watching a movie: Left/Right skips 10 seconds, OK pauses.</p></details></div>`;
   $('#sOut').onclick = () => { store.set('cfg', null); S.cfg = null; S.data = {}; showLogin(); };
   $('#sRefresh').onclick = () => { S.data = {}; S.epg = {}; toast('Lists will reload'); go('live'); };
   C.querySelectorAll('[data-fmt]').forEach(b => b.onclick = () => { S.prefs.format = b.dataset.fmt; savePrefs(); renderSettings(); });
+  $('#sFull').onclick = () => { S.prefs.startFull = !S.prefs.startFull; savePrefs(); renderSettings(); };
   if($('#sPrev')) $('#sPrev').onclick = () => { S.prefs.preview = !S.prefs.preview; savePrefs(); renderSettings(); };
   if($('#sRecDir')) $('#sRecDir').onclick = () => DESK.openRecordings();
   const drawHide = async kind => {
@@ -715,12 +729,14 @@ function attachMedia(v, url, keep){
 }
 async function openPlayer(o){
   stopPreview();
+  // keep full screen if already watching full screen, otherwise follow the setting (half screen by default)
+  o.full = P ? !!P.full : !!S.prefs.startFull;
   P = o;
+  setDock(true);
   if(NP){ return openNative(o); }
   const v = $('#vid');
   $('#player').classList.remove('hide');
-  $('#player').classList.toggle('mini', !!S.prefs.mini);
-  $('#miniTitle').textContent = o.title;
+  layoutPlayer();
   $('#osdTitle').textContent = o.title; $('#osdSub').textContent = o.sub || '';
   $('#pMsg').classList.add('hide');
   const live = o.kind === 'live';
@@ -774,21 +790,21 @@ async function openPlayer(o){
       if(o.key && v.currentTime > 5){ S.resume[o.key] = {pos: v.currentTime, dur: v.duration, t: Date.now()}; saveResume(); }
     } else if(live) $('#tCur').textContent = '';
   };
-  v.onended = () => { if(o.onEnd) o.onEnd(); };
+  v.onended = () => { if(o.onEnd) o.onEnd(); else closePlayer(); };
   start(o.url);
-  showOsd();
-  $('#pBack').focus();
+  if(o.full){ showOsd(); $('#pBack').focus(); }
 }
 function msg(t, transient){ const m = $('#pMsg'); m.textContent = t; m.classList.remove('hide'); if(transient){ clearTimeout(m._h); m._h = setTimeout(() => m.classList.add('hide'), 4000); } }
 function closePlayer(){
-  const v = $('#vid'), wasMini = $('#player').classList.contains('mini');
+  const v = $('#vid'), p = P;
   clearInterval(stallTimer);
+  if(NP && p) NP.close().then(r => { if(r && p.key && r.duration > 0){ S.resume[p.key] = {pos: r.position/1000, dur: r.duration/1000, t: Date.now()}; store.set('resume', S.resume); } }).catch(()=>{});
   destroyEngines(); v.pause(); v.removeAttribute('src'); v.load();
-  $('#player').classList.add('hide');
+  $('#player').classList.add('hide'); $('#player').classList.remove('docked'); $('#player').removeAttribute('style');
   if(document.fullscreenElement) document.exitFullscreen().catch(()=>{});
   store.set('resume', S.resume);
-  const p = P; P = null;
-  if(wasMini) return true;
+  P = null;
+  setDock(false);
   if(S.view === 'live' && p && p.kind === 'live') drawChannels();
   else if(S.stack.length) S.stack[S.stack.length-1]();
   return true;
@@ -804,20 +820,60 @@ function playCatchup(s, p){
   openPlayer({url: catchupUrl(s.stream_id, p, 'm3u8'), alt: catchupUrl(s.stream_id, p, 'ts'), title: `${s.name} — ${p.title}`, sub: `Catch-up · ${new Date(p.start_timestamp*1000).toLocaleString()}`, kind:'live', catchup:true, favKind:'live', favId: s.stream_id});
 }
 function zap(d){ if(!P || P.kind !== 'live' || P.catchup) return; const n = (P.idx + d + liveList.length) % liveList.length; playLive(n); }
-$('#pBack').onclick = closePlayer;
+$('#pBack').onclick = () => goFull(false);
 $('#pPlay').onclick = () => { const v = $('#vid'); if(v.paused){ v.play(); $('#pPlay').textContent = 'Pause'; } else { v.pause(); $('#pPlay').textContent = 'Play'; showOsd(); } };
 $('#pPrev').onclick = () => zap(-1);
 $('#pNext').onclick = () => zap(1);
 $('#pFav').onclick = () => { if(!P || !P.favKind) return; toggleFav(P.favKind, P.favId); $('#pFav').textContent = S.fav[P.favKind].includes(String(P.favId)) ? '★ Favourite' : '☆ Favourite'; };
-function setMini(on){
-  S.prefs.mini = on; savePrefs();
-  $('#player').classList.toggle('mini', on);
-  if(document.fullscreenElement) document.exitFullscreen().catch(()=>{});
-  if(on){ (document.querySelector('#content .f') || document.body).focus(); } else { showOsd(); $('#pPlay').focus(); }
+/* ---- half screen / full screen ---- */
+function setTopH(){ document.documentElement.style.setProperty('--toph', $('#top').offsetHeight + 'px'); }
+function setDock(on){
+  setTopH();
+  document.body.classList.toggle('docked', on);
+  if(on) renderDockInfo(); else $('#dockInfo').innerHTML = '';
 }
-$('#pMini').onclick = () => setMini(true);
-$('#mExpand').onclick = () => setMini(false);
-$('#mClose').onclick = () => closePlayer();
+function dockRect(){ const r = $('#dockVideo').getBoundingClientRect(); return {x: r.left, y: r.top, w: r.width, h: r.height}; }
+function layoutPlayer(){
+  if(!P) return;
+  if(NP){ if(!P.full) NP.setRect({rect: dockRect()}).catch(()=>{}); return; }
+  const el = $('#player');
+  if(P.full){ el.classList.remove('docked'); el.removeAttribute('style'); }
+  else { const r = dockRect(); el.classList.add('docked'); Object.assign(el.style, {left: r.x+'px', top: r.y+'px', width: r.w+'px', height: r.h+'px'}); }
+}
+function goFull(on){
+  if(!P) return;
+  P.full = on;
+  if(NP){ NP.setFullscreen({full: on}).catch(()=>{}); if(!on) setTimeout(layoutPlayer, 300); return; }
+  if(!on && document.fullscreenElement) document.exitFullscreen().catch(()=>{});
+  layoutPlayer();
+  if(on){ showOsd(); $('#pPlay').focus(); }
+  else { const b = $('#dFull'); if(b) b.focus(); }
+}
+async function renderDockInfo(){
+  const D = $('#dockInfo'); if(!P){ D.innerHTML = ''; return; }
+  const o = P, live = o.kind === 'live' && !o.catchup, fav = o.favKind && S.fav[o.favKind].includes(String(o.favId));
+  D.innerHTML = `<div class="dt">${esc(o.title)}</div><div class="ds">${esc(o.sub || '')}</div>
+    <div id="dockBtns">
+      <button class="btn f" id="dFull">⛶ Full screen</button>
+      <button class="btn rec f" id="dClose">✕ Close</button>
+      ${live ? '<button class="btn alt f" id="dPrev">▲ Prev</button><button class="btn alt f" id="dNext">▼ Next</button>' : ''}
+      ${o.favKind ? `<button class="btn alt f" id="dFav">${fav ? '★' : '☆'} Favourite</button>` : ''}
+      ${DESK && live ? `<button class="btn alt f" id="dRec">${recording && o.stream && recording.id === o.stream.stream_id ? '■ Stop recording' : '● Record'}</button>` : ''}
+    </div><div id="dockEpg"></div>`;
+  $('#dFull').onclick = () => goFull(true);
+  $('#dClose').onclick = () => closePlayer();
+  if($('#dPrev')){ $('#dPrev').onclick = () => zap(-1); $('#dNext').onclick = () => zap(1); }
+  if($('#dFav')) $('#dFav').onclick = () => { toggleFav(o.favKind, o.favId); renderDockInfo(); };
+  if($('#dRec')) $('#dRec').onclick = () => toggleRec().then(renderDockInfo);
+  if(live && o.stream){
+    const list = await shortEpg(o.stream.stream_id, 8), t = nowTs();
+    if(P !== o || !$('#dockEpg')) return;
+    $('#dockEpg').innerHTML = list.filter(p => p.stop_timestamp > t).map(p => `<div class="prog ${p.start_timestamp <= t ? 'live' : ''}">
+      <div class="tm">${hm(p.start_timestamp)}–${hm(p.stop_timestamp)}${p.start_timestamp <= t ? ' · ON NOW' : ''}</div><div class="t">${esc(p.title)}</div></div>`).join('');
+  }
+}
+$('#pClose').onclick = () => closePlayer();
+addEventListener('resize', () => { if(P){ setTopH(); layoutPlayer(); } });
 $('#pFull').onclick = () => { const el = $('#player'); if(document.fullscreenElement) document.exitFullscreen(); else if(el.requestFullscreen) el.requestFullscreen().catch(()=>{}); };
 $('#seek').oninput = () => { const v = $('#vid'); if(isFinite(v.duration)) v.currentTime = $('#seek').value/1000*v.duration; };
 $('#vid').onclick = () => { showOsd(); };
@@ -831,7 +887,8 @@ function updateRecBtn(){
   $('#recDot').classList.toggle('hide', !recording);
   $('#recDot').textContent = recording ? '● REC ' + recording.name : '';
 }
-$('#pRec').onclick = async () => {
+$('#pRec').onclick = () => toggleRec();
+async function toggleRec(){
   if(!DESK || !P || !P.stream) return;
   if(recording){
     const was = recording; await DESK.stopRecording(); recording = null; updateRecBtn();
@@ -844,31 +901,37 @@ $('#pRec').onclick = async () => {
   if(res && res.ok){ recording = {id: s.stream_id, name: s.name}; toast('Recording started'); }
   else toast('Could not start recording: '+(res && res.error || 'unknown error'), 5000);
   updateRecBtn();
-};
+}
 if(DESK && DESK.onRecordingEnded) DESK.onRecordingEnded(info => { recording = null; updateRecBtn(); toast(info && info.error ? 'Recording stopped: '+info.error : 'Recording finished', 5000); });
 
 /* ---- Android: native ExoPlayer ---- */
 async function openNative(o){
   const live = o.kind === 'live' && !o.catchup;
-  // for live TV hand the whole channel list over so Up/Down can change channel inside the player
+  // for live TV hand over the whole channel list so Up/Down changes channel in full screen
   let items, index = 0;
   if(live){
     items = liveList.map(s => ({url: liveUrl(s.stream_id), title: s.name, id: String(s.stream_id)}));
     index = o.idx;
   } else items = [{url: o.url, title: o.title, sub: o.sub || '', id: o.key || ''}];
-  try{
-    const r = await NP.play({items, index, live, startPosition: Math.floor((o.start||0)*1000)});
-    if(r && o.key && r.duration > 0){ S.resume[o.key] = {pos: r.position/1000, dur: r.duration/1000, t: Date.now()}; store.set('resume', S.resume); }
-    if(r && r.ended && o.onEnd) return o.onEnd();
-    if(r && r.error) toast('Playback problem: '+r.error, 5000);
-  }catch(e){ toast('Playback problem: '+(e.message || e), 5000); }
-  P = null;
-  if(S.view === 'live' && live) drawChannels(); else if(S.stack.length) S.stack[S.stack.length-1]();
+  await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));   // let the half-screen area appear first
+  try{ await NP.open({items, index, live, startPosition: Math.floor((o.start||0)*1000), rect: dockRect(), full: !!o.full}); }
+  catch(e){ toast('Playback problem: '+(e.message || e), 5000); closePlayer(); }
+}
+if(NP){
+  NP.addListener('progress', d => { if(P && P.key && d.duration > 0){ S.resume[P.key] = {pos: d.position/1000, dur: d.duration/1000, t: Date.now()}; saveResume(); } });
+  NP.addListener('ended', () => { if(P && P.onEnd) P.onEnd(); else closePlayer(); });
+  NP.addListener('error', d => toast('Playback problem: '+(d && d.message || 'stream unavailable'), 5000));
+  NP.addListener('fullscreen', d => { if(P){ P.full = !!d.full; if(!d.full) setTimeout(layoutPlayer, 300); } });
+  NP.addListener('zap', d => {
+    const s = liveList[d.index]; if(!P || !s) return;
+    Object.assign(P, {idx: d.index, title: s.name, sub: '', stream: s, favId: s.stream_id});
+    renderDockInfo();
+  });
 }
 
 /* ================= remote / keyboard navigation ================= */
 function visibleFocusables(){
-  const root = !$('#player').classList.contains('hide') && !$('#player').classList.contains('mini') ? $('#player') : !$('#login').classList.contains('hide') ? $('#login') : document;
+  const root = P && P.full && !NP ? $('#player') : !$('#login').classList.contains('hide') ? $('#login') : document;
   return [...root.querySelectorAll('.f')].filter(el => { if(el.closest('.hide')) return false; const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; });
 }
 function focusFirst(scope){ const el = [...(scope||document).querySelectorAll('.f')].find(x => !x.closest('.hide')); if(el && kbMode) el.focus({preventScroll:false}); }
@@ -904,10 +967,10 @@ function moveFocus(dir){
 document.addEventListener('keydown', e => {
   const k = e.key, inInput = e.target.tagName === 'INPUT' && e.target.type !== 'range';
   if(k.startsWith('Arrow') || k === 'Enter'){ kbMode = true; document.body.classList.add('kbm'); }
-  const playing = P && !$('#player').classList.contains('hide') && !$('#player').classList.contains('mini');
+  const playing = P && P.full && !NP;
   if(playing){
     const v = $('#vid'), osdOff = $('#osd').classList.contains('off');
-    if(k === 'Escape' || k === 'Backspace' || k === 'GoBack' || k === 'BrowserBack'){ e.preventDefault(); closePlayer(); return; }
+    if(k === 'Escape' || k === 'Backspace' || k === 'GoBack' || k === 'BrowserBack'){ e.preventDefault(); goFull(false); return; }
     if(osdOff || e.target === document.body || e.target === v){
       if(P.kind === 'live' && !P.catchup && (k === 'ArrowUp' || k === 'ArrowDown' || k === 'ChannelUp' || k === 'ChannelDown')){ e.preventDefault(); zap(k === 'ArrowUp' || k === 'ChannelUp' ? -1 : 1); return; }
       if(P.kind !== 'live' || P.catchup){

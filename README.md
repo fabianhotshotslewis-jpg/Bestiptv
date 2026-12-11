@@ -9,6 +9,7 @@ Every push to `main` builds fresh installers. Open **Releases** and grab:
 
 ## Features
 - Sign in with server address, username and password (stored only on the device)
+- Videos start in half screen so you can keep browsing; ⛶ Full screen to enlarge, Back to return to half screen
 - Live TV by category, with now-playing info, channel preview (Windows) and Up/Down channel changing
 - TV Guide grid (next ~4 hours)
 - Catch-up on channels your provider archives (marked CATCH-UP)
