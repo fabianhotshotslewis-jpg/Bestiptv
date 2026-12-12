@@ -10,13 +10,61 @@
   --text:#f2f5fa;--muted:#a9b4c6;--accent:#ffb020;--accent2:#22c3ee;
   --good:#2ecc71;--bad:#ff5a5a;--focus:#ffb020;
 }
+/* themes: solid panels for readable text, background art behind */
+html[data-theme="ocean"]{--bg:#06162b;--panel:#0b2342;--panel2:#123058;--line:#1f4677;--text:#f2f7ff;--muted:#a9c3e6;--accent:#ffd23f;--accent2:#3fd0ff;--focus:#ffd23f;--art:radial-gradient(1200px 600px at 85% -10%,#1b5fa8 0%,transparent 60%),radial-gradient(900px 500px at -10% 110%,#0a7a8f 0%,transparent 55%)}
+html[data-theme="island"]{--bg:#04140b;--panel:#0a2416;--panel2:#11331f;--line:#1f4d31;--text:#f3fbf5;--muted:#b3d1bd;--accent:#ffcc00;--accent2:#2fdc7a;--focus:#ffcc00;--art:radial-gradient(1000px 600px at 100% 0%,#0f6b35 0%,transparent 60%),radial-gradient(800px 500px at 0% 100%,#6b5a00 0%,transparent 55%)}
+html[data-theme="sunset"]{--bg:#1a0b1f;--panel:#2a1233;--panel2:#3a1a45;--line:#5a2d66;--text:#fff4f0;--muted:#e0b9c9;--accent:#ff8a3d;--accent2:#ff5fa2;--focus:#ff8a3d;--art:radial-gradient(1100px 600px at 90% -10%,#b8401f 0%,transparent 60%),radial-gradient(900px 600px at 0% 110%,#6a1f7a 0%,transparent 55%)}
+html[data-theme="carbon"]{--bg:#000;--panel:#111;--panel2:#1c1c1c;--line:#2e2e2e;--text:#fff;--muted:#b5b5b5;--accent:#ff3b3b;--accent2:#ffffff;--focus:#ff3b3b;--art:linear-gradient(160deg,#151515 0%,#000 60%)}
+html[data-theme="light"]{--bg:#eef2f8;--panel:#ffffff;--panel2:#e6ecf5;--line:#c9d3e3;--text:#111a2b;--muted:#4a5a73;--accent:#e07b00;--accent2:#0077cc;--good:#138a3e;--bad:#d32f2f;--focus:#e07b00;--art:linear-gradient(160deg,#ffffff 0%,#dde7f5 100%)}
+html[data-theme="light"] .tab.on,html[data-theme="light"] .btn:not(.alt){color:#fff}
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{height:100%;background:var(--bg);color:var(--text);font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden}
 button,input,select{font:inherit;color:inherit}
 .f{outline:none;cursor:pointer}
 .f:focus-visible,body.kbm .f:focus{box-shadow:0 0 0 3px var(--focus);border-radius:8px}
 .hide{display:none!important}
-#app{display:flex;flex-direction:column;height:100%}
+#app{display:flex;flex-direction:column;height:100%;background:var(--art,none),var(--bg)}
+.themes{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:10px}
+.theme{border:2px solid var(--line);border-radius:12px;padding:0;overflow:hidden;text-align:left;background:var(--panel2)}
+.theme.on{border-color:var(--accent)}
+.theme i{display:block;height:54px}
+.theme span{display:block;padding:6px 8px;font-weight:600}
+/* pop-up menu (aspect / quality / sound) */
+#menu{position:fixed;inset:0;z-index:70;display:flex;align-items:center;justify-content:center;background:#0009}
+#menu .box{width:min(360px,90vw);max-height:80vh;overflow-y:auto;margin:0}
+#menu .opt{display:block;width:100%;text-align:left;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin-top:6px;font-weight:600}
+#menu .opt.on{border-color:var(--accent);color:var(--accent)}
+#menu .opt small{display:block;color:var(--muted);font-weight:400}
+/* channel sidebar while watching (wide screens) */
+#side{display:none}
+body.side #top,body.side #main,body.side #dockInfo{display:none!important}
+body.side #side{display:flex;flex-direction:column;position:fixed;left:0;top:0;bottom:0;width:30vw;min-width:260px;background:var(--panel);border-right:1px solid var(--line);z-index:8}
+body.side #side .hd{display:flex;align-items:center;gap:6px;padding:10px;border-bottom:1px solid var(--line)}
+body.side #side .hd b{flex:1}
+body.side #sideList{overflow-y:auto;padding:8px;flex:1}
+body.side #sideList .ch.on{border-color:var(--accent)}
+body.side #dock{position:fixed!important;left:max(30vw,260px)!important;right:0;top:0!important;bottom:0;width:auto!important;margin:0;background:#000;justify-content:center}
+body.side #dockVideo{aspect-ratio:auto;flex:1;height:100%}
+/* auto-shrink while scrolling on wide screens */
+@media (min-width:761px){
+  body.docked #dock,body.docked #main{transition:width .25s,margin-right .25s}
+  body.docked.shrunk #dock{width:26vw}
+  body.docked.shrunk #main{margin-right:26vw}
+  body.docked.shrunk #dockEpg{display:none}
+}
+/* aspect ratio on Windows */
+#player.ar-fill video{object-fit:cover}
+#player.ar-stretch video{object-fit:fill}
+#player.ar-169 video,#player.ar-43 video{object-fit:fill;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%)}
+/* pop out window (Windows) */
+body.popped #app{display:none}
+body.popped #player{inset:0!important;left:0!important;top:0!important;width:100%!important;height:100%!important}
+body.popped #osd{padding:6px 8px}
+body.popped #osd > *:not(:last-child){display:none}
+body.popped #osd .btn{padding:5px 9px;font-size:12px}
+body.popped #osd .btn:not(.pop){display:none}
+#dragbar{display:none}
+body.popped #dragbar{display:block;position:absolute;left:0;right:0;top:0;height:26px;-webkit-app-region:drag;background:linear-gradient(#000a,transparent)}
 /* top bar */
 #top{display:flex;align-items:center;gap:6px;padding:10px 14px;background:var(--panel);border-bottom:1px solid var(--line);flex-wrap:wrap}
 #logo{font-weight:800;font-size:19px;letter-spacing:.5px;margin-right:12px;color:var(--accent)}
@@ -119,7 +167,7 @@ body.docked #dock{display:flex;flex-direction:column;flex-shrink:0}
   body.docked #main{margin-right:42vw}
   body.docked #chInfo{display:none}
 }
-@media (max-width:760px){ #dockEpg{display:none} #dockInfo{padding:8px 10px} #dockInfo .dt{font-size:15px} }
+@media (max-width:760px){ #dockEpg{display:none} #dockInfo{padding:8px 10px} #dockInfo .dt{font-size:15px} #dockBtns{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px;scrollbar-width:none} #dockBtns .btn{flex-shrink:0;padding:7px 11px;font-size:13px} }
 #osd{position:absolute;left:0;right:0;bottom:0;padding:18px 22px;background:linear-gradient(transparent,rgba(0,0,0,.92));transition:opacity .25s}
 #osd.off{opacity:0;pointer-events:none}
 #osdTitle{font-size:20px;font-weight:700}
@@ -165,6 +213,7 @@ body.docked #dock{display:flex;flex-direction:column;flex-shrink:0}
     <input id="search" class="f" placeholder="Search…" autocomplete="off">
   </div>
   <div id="dock"><div id="dockVideo"></div><div id="dockInfo"></div></div>
+  <div id="side"><div class="hd"><b>Channels</b><button class="btn f" id="sideFull">⛶ Full screen</button></div><div id="sideList"></div></div>
   <div id="main">
     <div id="cats" class="col mclosed"></div>
     <div id="content" class="col"></div>
@@ -191,6 +240,7 @@ body.docked #dock{display:flex;flex-direction:column;flex-shrink:0}
 
 <div id="player" class="hide">
   <video id="vid" playsinline></video>
+  <div id="dragbar"></div>
   <div id="recDot" class="hide">● REC</div>
   <div id="pMsg" class="hide"></div>
   <div id="osd">
@@ -203,7 +253,12 @@ body.docked #dock{display:flex;flex-direction:column;flex-shrink:0}
       <button class="btn f" id="pPlay">Pause</button>
       <button class="btn alt f" id="pPrev">▲ Prev channel</button>
       <button class="btn alt f" id="pNext">▼ Next channel</button>
+      <button class="btn alt f" id="pCh">☰ Channels</button>
       <button class="btn alt f" id="pFav">☆ Favourite</button>
+      <button class="btn alt f" id="pAr">▣ Aspect</button>
+      <button class="btn alt f" id="pQ">HD Quality</button>
+      <button class="btn alt f" id="pSnd">♫ Sound</button>
+      <button class="btn alt f pop" id="pPop">⧉ Pop out</button>
       <button class="btn rec f hide" id="pRec">● Record</button>
       <button class="btn rec f" id="pClose">✕ Close</button>
       <button class="btn alt f" id="pFull">⛶ Full screen</button>
@@ -211,6 +266,7 @@ body.docked #dock{display:flex;flex-direction:column;flex-shrink:0}
   </div>
 </div>
 <div id="toast" class="hide"></div>
+<div id="menu" class="hide"><div class="box"><h3 id="menuT"></h3><div id="menuL"></div></div></div>
 
 <script src="vendor/hls.min.js"></script>
 <script src="vendor/mpegts.js"></script>
@@ -232,12 +288,15 @@ const S = {
   fav: store.get('fav', {live:[], vod:[], series:[]}),
   hidden: store.get('hidden', {live:[], vod:[], series:[]}),
   resume: store.get('resume', {}),
-  prefs: Object.assign({preview:true}, store.get('prefs', {})),
+  prefs: Object.assign({preview:true, theme:'midnight', aspect:'fit', sound:'normal'}, store.get('prefs', {})),
   data: {}, epg: {}, view: 'live', cat: {live:null, vod:null, series:null}, stack: []
 };
 // Android plays the provider's original MPEG-TS most steadily; Windows uses HLS. A choice made in Settings always wins.
 if(!S.prefs.fmtSet) S.prefs.format = IS_NATIVE ? 'ts' : 'm3u8';
 const saveFav = () => store.set('fav', S.fav);
+const THEMES = [['midnight','Midnight','#0d1117','#ffb020'],['ocean','Ocean','#0b2342','#3fd0ff'],['island','Island','#0a2416','#ffcc00'],['sunset','Sunset','#3a1a45','#ff8a3d'],['carbon','Carbon','#111','#ff3b3b'],['light','Light','#ffffff','#e07b00']];
+function applyTheme(){ document.documentElement.dataset.theme = S.prefs.theme || 'midnight'; }
+applyTheme();
 const saveHidden = () => store.set('hidden', S.hidden);
 const savePrefs = () => store.set('prefs', S.prefs);
 let resumeTimer = null;
@@ -345,6 +404,9 @@ function go(v, opts){
 }
 function push(fn){ S.stack.push(fn); fn(); }
 function back(){
+  if(!$('#menu').classList.contains('hide')){ closeMenu(); return true; }
+  if(document.body.classList.contains('popped')){ popOut(false); return true; }
+  if(document.body.classList.contains('side')){ setSide(false); goFull(true); return true; }
   if(P && P.full){ goFull(false); return true; }
   if(!$('#login').classList.contains('hide')) return false;
   if(!$('#cats').classList.contains('mclosed') && innerWidth <= 760){ $('#cats').classList.add('mclosed'); return true; }
@@ -666,6 +728,14 @@ async function renderSettings(){
     <div class="row"><span>Connections</span><span>${esc(ui.active_cons ?? '?')} of ${esc(ui.max_connections ?? '?')} in use</span></div>
     <div class="row"><span></span><span><button class="btn alt f" id="sRefresh">↻ Reload channel lists</button><button class="btn alt f" id="sOut">Sign out</button></span></div>
   </div>
+  <div class="box"><h3>Theme</h3>
+    <div class="themes">${THEMES.map(t => `<button class="theme f ${S.prefs.theme===t[0]?'on':''}" data-theme="${t[0]}"><i style="background:linear-gradient(135deg,${t[2]} 55%,${t[3]})"></i><span>${t[1]}</span></button>`).join('')}</div>
+  </div>
+  <div class="box"><h3>Picture & sound</h3>
+    <div class="row"><span>Aspect ratio</span><button class="btn alt f" id="sAr">${ASPECTS.find(a => a[0] === S.prefs.aspect)[1]}</button></div>
+    <div class="row"><span>Sound mode</span><button class="btn alt f" id="sSnd">${SOUNDS.find(a => a[0] === S.prefs.sound)[1]}</button></div>
+    <details class="help"><summary class="f">About picture quality</summary><p>Auto picks the best picture your connection can hold and never drops below 720p when the channel offers 720p or better. Use HD Quality while watching to lock a specific quality. Many providers send live channels in only one quality; IslandView tells you when that's the case.</p></details>
+  </div>
   <div class="box"><h3>Playback</h3>
     <div class="row"><span>Live stream type</span><span><button class="tog f ${S.prefs.format==='m3u8'?'on':''}" data-fmt="m3u8">HLS</button> <button class="tog f ${S.prefs.format==='ts'?'on':''}" data-fmt="ts">MPEG-TS</button></span></div>
     <div class="row"><span>Start videos in full screen</span><button class="tog f ${S.prefs.startFull?'on':''}" id="sFull">${S.prefs.startFull?'On':'Off'}</button></div>
@@ -681,10 +751,13 @@ async function renderSettings(){
     <div id="hideList" class="loading">Loading…</div>
   </div>
   <div class="box"><details class="help"><summary class="f">Remote control & keyboard keys</summary>
-    <p>Arrows move around. OK/Enter selects. Videos start in half screen so you can keep browsing. ⛶ Full screen enlarges the picture; Back returns to half screen, and ✕ Close stops it. Back/Esc goes back. While watching live TV: Up/Down changes channel. While watching a movie: Left/Right skips 10 seconds, OK pauses.</p></details></div>`;
+    <p>Arrows move around. OK/Enter selects. Videos start in half screen so you can keep browsing; on wide screens it shrinks while you scroll and grows back when you stop. In full screen, Left or ☰ Channels opens the channel list beside the picture. ⧉ Pop out keeps the picture floating over other apps. ⛶ Full screen enlarges the picture; Back returns to half screen, and ✕ Close stops it. Back/Esc goes back. While watching live TV: Up/Down changes channel. While watching a movie: Left/Right skips 10 seconds, OK pauses.</p></details></div>`;
   $('#sOut').onclick = () => { store.set('cfg', null); S.cfg = null; S.data = {}; showLogin(); };
   $('#sRefresh').onclick = () => { S.data = {}; S.epg = {}; toast('Lists will reload'); go('live'); };
   C.querySelectorAll('[data-fmt]').forEach(b => b.onclick = () => { S.prefs.format = b.dataset.fmt; S.prefs.fmtSet = true; savePrefs(); renderSettings(); });
+ C.querySelectorAll('.theme').forEach(b => b.onclick = () => { S.prefs.theme = b.dataset.theme; savePrefs(); applyTheme(); renderSettings(); });
+  $('#sAr').onclick = () => { aspectMenu(); const t = setInterval(() => { if($('#menu').classList.contains('hide')){ clearInterval(t); if(S.view === 'settings') renderSettings(); } }, 300); };
+  $('#sSnd').onclick = () => { soundMenu(); const t = setInterval(() => { if($('#menu').classList.contains('hide')){ clearInterval(t); if(S.view === 'settings') renderSettings(); } }, 300); };
   $('#sFull').onclick = () => { S.prefs.startFull = !S.prefs.startFull; savePrefs(); renderSettings(); };
   if($('#sPrev')) $('#sPrev').onclick = () => { S.prefs.preview = !S.prefs.preview; savePrefs(); renderSettings(); };
   if($('#sRecDir')) $('#sRecDir').onclick = () => DESK.openRecordings();
@@ -722,6 +795,12 @@ function attachMedia(v, url, keep){
       maxBufferLength:60, maxMaxBufferLength:120, backBufferLength:30, abrEwmaDefaultEstimate:5e6, startFragPrefetch:true,
       manifestLoadingMaxRetry:4, levelLoadingMaxRetry:6, fragLoadingMaxRetry:8, nudgeMaxRetry:10,
       maxBufferHole:1, highBufferWatchdogPeriod:3, maxAudioFramesDrift:4, maxLiveSyncPlaybackRate:1});
+    // never let Auto drop below 720p when the stream offers 720p or better
+    h.on(Hls.Events.MANIFEST_PARSED, () => {
+      const hd = h.levels.filter(l => l.height >= 700).sort((a,b) => a.bitrate - b.bitrate)[0];
+      if(hd) h.config.minAutoBitrate = hd.bitrate;
+      if(v === $('#vid')) applyQualityPick(h);
+    });
     h.loadSource(url); h.attachMedia(v); keep(h, 'hls'); return h;
   }
   if(isTs && window.mpegts && mpegts.isSupported()){
@@ -736,6 +815,7 @@ async function openPlayer(o){
   o.full = P ? !!P.full : !!S.prefs.startFull;
   P = o;
   setDock(true);
+  if(document.body.classList.contains('side')) setTimeout(drawSide, 0);
   if(NP){ return openNative(o); }
   const v = $('#vid');
   $('#player').classList.remove('hide');
@@ -794,12 +874,18 @@ async function openPlayer(o){
     } else if(live) $('#tCur').textContent = '';
   };
   v.onended = () => { if(o.onEnd) o.onEnd(); else closePlayer(); };
+  qPick = -1;
+  $('#pCh').classList.toggle('hide', !live || !!o.catchup);
+  $('#pPop').classList.toggle('hide', !DESK);
   start(o.url);
+  applySound();
   if(o.full){ showOsd(); $('#pBack').focus(); }
 }
 function msg(t, transient){ const m = $('#pMsg'); m.textContent = t; m.classList.remove('hide'); if(transient){ clearTimeout(m._h); m._h = setTimeout(() => m.classList.add('hide'), 4000); } }
 function closePlayer(){
   const v = $('#vid'), p = P;
+  document.body.classList.remove('side', 'shrunk');
+  if(document.body.classList.contains('popped')){ document.body.classList.remove('popped'); if(DESK && DESK.popOut) DESK.popOut(false); $('#pPop').textContent = '⧉ Pop out'; }
   clearInterval(stallTimer);
   if(NP && p) NP.close().then(r => { if(r && p.key && r.duration > 0){ S.resume[p.key] = {pos: r.position/1000, dur: r.duration/1000, t: Date.now()}; store.set('resume', S.resume); } }).catch(()=>{});
   destroyEngines(); v.pause(); v.removeAttribute('src'); v.load();
@@ -842,6 +928,7 @@ function layoutPlayer(){
   const el = $('#player');
   if(P.full){ el.classList.remove('docked'); el.removeAttribute('style'); }
   else { const r = dockRect(); el.classList.add('docked'); Object.assign(el.style, {left: r.x+'px', top: r.y+'px', width: r.w+'px', height: r.h+'px'}); }
+  applyAspect();
 }
 function goFull(on){
   if(!P) return;
@@ -861,6 +948,8 @@ async function renderDockInfo(){
       <button class="btn rec f" id="dClose">✕ Close</button>
       ${live ? '<button class="btn alt f" id="dPrev">▲ Prev</button><button class="btn alt f" id="dNext">▼ Next</button>' : ''}
       ${o.favKind ? `<button class="btn alt f" id="dFav">${fav ? '★' : '☆'} Favourite</button>` : ''}
+      <button class="btn alt f" id="dAr">▣ Aspect</button><button class="btn alt f" id="dQ">HD Quality</button><button class="btn alt f" id="dSnd">♫ Sound</button>
+      ${NP || DESK ? '<button class="btn alt f" id="dPop">⧉ Pop out</button>' : ''}
       ${DESK && live ? `<button class="btn alt f" id="dRec">${recording && o.stream && recording.id === o.stream.stream_id ? '■ Stop recording' : '● Record'}</button>` : ''}
     </div><div id="dockEpg"></div>`;
   $('#dFull').onclick = () => goFull(true);
@@ -868,6 +957,8 @@ async function renderDockInfo(){
   if($('#dPrev')){ $('#dPrev').onclick = () => zap(-1); $('#dNext').onclick = () => zap(1); }
   if($('#dFav')) $('#dFav').onclick = () => { toggleFav(o.favKind, o.favId); renderDockInfo(); };
   if($('#dRec')) $('#dRec').onclick = () => toggleRec().then(renderDockInfo);
+  $('#dAr').onclick = aspectMenu; $('#dQ').onclick = qualityMenu; $('#dSnd').onclick = soundMenu;
+  if($('#dPop')) $('#dPop').onclick = () => popOut(true);
   if(live && o.stream){
     const list = await shortEpg(o.stream.stream_id, 8), t = nowTs();
     if(P !== o || !$('#dockEpg')) return;
@@ -876,7 +967,168 @@ async function renderDockInfo(){
   }
 }
 $('#pClose').onclick = () => closePlayer();
-addEventListener('resize', () => { if(P){ setTopH(); layoutPlayer(); } });
+$('#pCh').onclick = () => setSide(true);
+$('#pAr').onclick = () => aspectMenu();
+$('#pQ').onclick = () => qualityMenu();
+$('#pSnd').onclick = () => soundMenu();
+$('#pPop').onclick = () => popOut(!document.body.classList.contains('popped'));
+$('#sideFull').onclick = () => { setSide(false); goFull(true); };
+
+/* ---- pop-up menu ---- */
+let menuBack = null;
+function openMenu(title, opts, pick){
+  menuBack = document.activeElement;
+  $('#menuT').textContent = title;
+  $('#menuL').innerHTML = opts.map((o, i) => `<button class="opt f ${o.on ? 'on' : ''}" data-i="${i}">${esc(o.label)}${o.note ? `<small>${esc(o.note)}</small>` : ''}</button>`).join('');
+  $('#menu').classList.remove('hide');
+  $('#menuL').querySelectorAll('.opt').forEach(b => b.onclick = () => { closeMenu(); pick(opts[+b.dataset.i]); });
+  ($('#menuL .opt.on') || $('#menuL .opt')).focus();
+}
+function closeMenu(){ $('#menu').classList.add('hide'); if(menuBack && menuBack.focus) menuBack.focus(); }
+$('#menu').onclick = e => { if(e.target.id === 'menu') closeMenu(); };
+
+/* ---- aspect ratio ---- */
+const ASPECTS = [['fit','Fit','Whole picture, black bars if needed'],['fill','Fill / Zoom','Fills the screen, trims edges'],['stretch','Stretch','Fills the screen, may distort'],['169','16:9','Force widescreen shape'],['43','4:3','Force old TV shape']];
+function aspectMenu(){ openMenu('Aspect ratio', ASPECTS.map(a => ({value:a[0], label:a[1], note:a[2], on: S.prefs.aspect === a[0]})), o => setAspect(o.value)); }
+function setAspect(a){
+  S.prefs.aspect = a; savePrefs();
+  if(NP) NP.setAspect({mode: a}).catch(()=>{});
+  applyAspect();
+  toast('Aspect: ' + ASPECTS.find(x => x[0] === a)[1]);
+}
+function applyAspect(){
+  const el = $('#player'), v = $('#vid'), a = S.prefs.aspect || 'fit';
+  ASPECTS.forEach(x => el.classList.remove('ar-' + x[0]));
+  el.classList.add('ar-' + a);
+  if(a === '169' || a === '43'){
+    const r = a === '169' ? 16/9 : 4/3, W = el.clientWidth, H = el.clientHeight;
+    const w = Math.min(W, H * r), h = w / r;
+    Object.assign(v.style, {width: w+'px', height: h+'px'});
+  } else { v.style.width = ''; v.style.height = ''; }
+}
+
+/* ---- picture quality (never below 720p when the stream offers it) ---- */
+let qPick = -1;   // -1 = Auto (720p+)
+function applyQualityPick(h){ if(qPick >= 0 && h.levels[qPick]) h.currentLevel = qPick; else h.currentLevel = -1; }
+async function qualityMenu(){
+  let opts = [], curH = 0;
+  if(NP){
+    try{ const r = await NP.getQualities(); opts = r.options || []; curH = r.current || 0; }catch(e){}
+  } else {
+    curH = $('#vid').videoHeight;
+    if(hls && hls.levels) {
+      const seen = new Set();
+      hls.levels.map((l, i) => ({l, i})).sort((a,b) => b.l.height - a.l.height || b.l.bitrate - a.l.bitrate)
+        .forEach(({l, i}) => { if(!seen.has(l.height)){ seen.add(l.height); opts.push({id: i, height: l.height, label: l.height + 'p', note: Math.round(l.bitrate/1e5)/10 + ' Mbps'}); } });
+      opts.forEach(o => o.on = hls.manualLevel === o.id);
+    }
+  }
+  const hd = opts.filter(o => o.height >= 700), list = hd.length ? hd : opts;
+  if(list.length <= 1){
+    if(hd.length === 1 && opts.length > 1) toast(`Locked to ${hd[0].label}, the best this ${P && P.kind === 'live' ? 'channel' : 'video'} offers. Lower qualities are skipped.`, 4500);
+    else toast(curH ? `Your provider sends this ${P && P.kind === 'live' ? 'channel' : 'video'} in one quality only (${curH}p).` : 'Only one quality is available for this stream.', 4500);
+    return;
+  }
+  const auto = {id: -1, label: 'Auto', note: hd.length ? 'Best for your connection, never below 720p' : 'Best for your connection', on: !list.some(o => o.on)};
+  openMenu('Picture quality', [auto].concat(list), o => {
+    if(NP) NP.setQuality({id: String(o.id)}).catch(()=>{});
+    else if(hls){ qPick = o.id; applyQualityPick(hls); }
+    toast('Quality: ' + o.label);
+  });
+}
+
+/* ---- sound modes ---- */
+const SOUNDS = [
+  ['normal','Normal','As broadcast',            [0,0,0],    1,   null, 1],
+  ['bass','Bass boost','Deeper, fuller low end', [8,0,1],    1,   null, 0.85],
+  ['cinema','Cinema','Big sound for movies',      [5,-1,4],   1.5, [-24,4], 1.3],
+  ['surround','Surround (virtual)','Wider sound on any speakers or headphones', [2,0,2], 1.9, null, 1],
+  ['voice','Voice','Clearer dialogue for news and talk', [-3,5,1], 0.9, [-30,3], 1.2],
+  ['music','Music','Bright and punchy',           [4,-1,3],   1.2, null, 0.95],
+  ['night','Night','Evens out loud and quiet parts', [-2,2,0], 1, [-40,8], 1.6]];
+let fx = null;
+function soundMenu(){ openMenu('Sound', SOUNDS.map(x => ({value:x[0], label:x[1], note:x[2], on: S.prefs.sound === x[0]})), o => setSound(o.value)); }
+function setSound(id){
+  S.prefs.sound = id; savePrefs();
+  if(NP) NP.setSound({preset: id}).catch(()=>{}); else applySound();
+  toast('Sound: ' + SOUNDS.find(x => x[0] === id)[1]);
+}
+function applySound(){
+  const p = SOUNDS.find(x => x[0] === S.prefs.sound) || SOUNDS[0];
+  if(!fx){
+    if(p[0] === 'normal') return;          // don't build the sound chain until it's needed
+    try{
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const src = ctx.createMediaElementSource($('#vid'));
+      const low = ctx.createBiquadFilter(); low.type = 'lowshelf'; low.frequency.value = 120;
+      const mid = ctx.createBiquadFilter(); mid.type = 'peaking'; mid.frequency.value = 1800; mid.Q.value = 0.9;
+      const high = ctx.createBiquadFilter(); high.type = 'highshelf'; high.frequency.value = 6000;
+      const split = ctx.createChannelSplitter(2), merge = ctx.createChannelMerger(2);
+      const LL = ctx.createGain(), LR = ctx.createGain(), RR = ctx.createGain(), RL = ctx.createGain();
+      const comp = ctx.createDynamicsCompressor(), out = ctx.createGain();
+      src.connect(low); low.connect(mid); mid.connect(high); high.connect(split);
+      split.connect(LL, 0); split.connect(LR, 0); split.connect(RR, 1); split.connect(RL, 1);
+      LL.connect(merge, 0, 0); RL.connect(merge, 0, 0); RR.connect(merge, 0, 1); LR.connect(merge, 0, 1);
+      merge.connect(comp); comp.connect(out); out.connect(ctx.destination);
+      fx = {ctx, low, mid, high, LL, LR, RR, RL, comp, out};
+    }catch(e){ toast('Sound modes are not available here'); return; }
+  }
+  const [lo, mi, hi] = p[3], w = p[4];
+  fx.low.gain.value = lo; fx.mid.gain.value = mi; fx.high.gain.value = hi;
+  // stereo width: mix each side with a little of the other (negative = wider)
+  fx.LL.gain.value = fx.RR.gain.value = (1 + w) / 2; fx.LR.gain.value = fx.RL.gain.value = (1 - w) / 2;
+  if(p[5]){ fx.comp.threshold.value = p[5][0]; fx.comp.ratio.value = p[5][1]; } else { fx.comp.threshold.value = 0; fx.comp.ratio.value = 1; }
+  fx.out.gain.value = p[6];
+  if(fx.ctx.state === 'suspended') fx.ctx.resume().catch(()=>{});
+}
+
+/* ---- channel sidebar while watching (wide screens) ---- */
+function setSide(on){
+  if(!P) return;
+  if(on && (innerWidth <= 760 || P.kind !== 'live' || P.catchup)){ goFull(false); return; }   // phones: list is under the half-screen player
+  document.body.classList.toggle('side', on);
+  if(on){
+    P.full = false;
+    if(NP) NP.setFullscreen({full:false}).catch(()=>{});
+    if(document.fullscreenElement) document.exitFullscreen().catch(()=>{});
+    drawSide();
+  }
+  setTimeout(layoutPlayer, 50); setTimeout(layoutPlayer, 350);
+}
+function drawSide(){
+  const L = $('#sideList'); if(!L || !P) return;
+  L.innerHTML = liveList.slice(0, 400).map((s, i) => `<button class="ch f ${i === P.idx ? 'on' : ''}" data-i="${i}"><span class="num">${esc(s.num || i+1)}</span>${img(s.stream_icon)}<span class="meta"><div class="nm">${esc(s.name)}</div><div class="now" id="snow${s.stream_id}"></div></span></button>`).join('');
+  L.querySelectorAll('.ch').forEach(b => b.onclick = () => playLive(+b.dataset.i));
+  const cur = L.querySelector('.ch.on'); if(cur){ cur.scrollIntoView({block:'center'}); cur.focus({preventScroll:true}); }
+  pool(liveList.slice(Math.max(0, P.idx - 15), P.idx + 25), 5, async s => {
+    const e = await shortEpg(s.stream_id, 2), c = e.find(p => p.start_timestamp <= nowTs() && p.stop_timestamp > nowTs()) || e[0];
+    const el = document.getElementById('snow'+s.stream_id); if(el && c) el.textContent = `${hm(c.start_timestamp)} ${c.title}`;
+  });
+}
+
+/* ---- shrink the half-screen player while scrolling (wide screens) ---- */
+let shrinkT = null;
+document.addEventListener('scroll', e => {
+  if(!P || P.full || innerWidth <= 760 || document.body.classList.contains('side')) return;
+  if(!e.target.closest || !e.target.closest('#main')) return;
+  if(!document.body.classList.contains('shrunk')){ document.body.classList.add('shrunk'); [60, 300].forEach(t => setTimeout(layoutPlayer, t)); }
+  clearTimeout(shrinkT);
+  shrinkT = setTimeout(() => { document.body.classList.remove('shrunk'); [60, 300].forEach(t => setTimeout(layoutPlayer, t)); }, 4000);
+}, true);
+
+/* ---- pop out ---- */
+async function popOut(on){
+  if(!P) return;
+  if(NP){ if(on) NP.popOut().catch(() => toast('Pop out is not supported on this device')); return; }
+  if(!DESK || !DESK.popOut) return;
+  await DESK.popOut(on);
+  document.body.classList.toggle('popped', on);
+  $('#pPop').textContent = on ? '⤢ Restore' : '⧉ Pop out';
+  if(on){ P.full = true; layoutPlayer(); showOsd(); }
+  else { P.full = false; layoutPlayer(); }
+  setTimeout(applyAspect, 100);
+}
+addEventListener('resize', () => { if(P){ setTopH(); layoutPlayer(); applyAspect(); } });
 $('#pFull').onclick = () => { const el = $('#player'); if(document.fullscreenElement) document.exitFullscreen(); else if(el.requestFullscreen) el.requestFullscreen().catch(()=>{}); };
 $('#seek').oninput = () => { const v = $('#vid'); if(isFinite(v.duration)) v.currentTime = $('#seek').value/1000*v.duration; };
 $('#vid').onclick = () => { showOsd(); };
@@ -917,7 +1169,7 @@ async function openNative(o){
     index = o.idx;
   } else items = [{url: o.url, title: o.title, sub: o.sub || '', id: o.key || ''}];
   await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));   // let the half-screen area appear first
-  try{ await NP.open({items, index, live, startPosition: Math.floor((o.start||0)*1000), rect: dockRect(), full: !!o.full}); }
+  try{ await NP.open({items, index, live, startPosition: Math.floor((o.start||0)*1000), rect: dockRect(), full: !!o.full, aspect: S.prefs.aspect, sound: S.prefs.sound}); }
   catch(e){ toast('Playback problem: '+(e.message || e), 5000); closePlayer(); }
 }
 if(NP){
@@ -925,10 +1177,13 @@ if(NP){
   NP.addListener('ended', () => { if(P && P.onEnd) P.onEnd(); else closePlayer(); });
   NP.addListener('error', d => toast('Playback problem: '+(d && d.message || 'stream unavailable'), 5000));
   NP.addListener('fullscreen', d => { if(P){ P.full = !!d.full; if(!d.full) setTimeout(layoutPlayer, 300); } });
+  NP.addListener('channels', () => setSide(true));
+  NP.addListener('prefs', d => { if(d.aspect) S.prefs.aspect = d.aspect; if(d.sound) S.prefs.sound = d.sound; savePrefs(); });
   NP.addListener('zap', d => {
     const s = liveList[d.index]; if(!P || !s) return;
     Object.assign(P, {idx: d.index, title: s.name, sub: '', stream: s, favId: s.stream_id});
     renderDockInfo();
+    if(document.body.classList.contains('side')) drawSide();
   });
 }
 
@@ -976,6 +1231,7 @@ document.addEventListener('keydown', e => {
     if(k === 'Escape' || k === 'Backspace' || k === 'GoBack' || k === 'BrowserBack'){ e.preventDefault(); goFull(false); return; }
     if(osdOff || e.target === document.body || e.target === v){
       if(P.kind === 'live' && !P.catchup && (k === 'ArrowUp' || k === 'ArrowDown' || k === 'ChannelUp' || k === 'ChannelDown')){ e.preventDefault(); zap(k === 'ArrowUp' || k === 'ChannelUp' ? -1 : 1); return; }
+      if(P.kind === 'live' && !P.catchup && k === 'ArrowLeft' && innerWidth > 760){ e.preventDefault(); setSide(true); return; }
       if(P.kind !== 'live' || P.catchup){
         if(k === 'ArrowRight' || k === 'ArrowLeft'){ e.preventDefault(); if(isFinite(v.duration)) v.currentTime += (k === 'ArrowRight' ? 10 : -10); showOsd(); return; }
       }

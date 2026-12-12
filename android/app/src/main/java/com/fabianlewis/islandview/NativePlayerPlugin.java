@@ -1,6 +1,12 @@
 package com.fabianlewis.islandview;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.media.audiofx.BassBoost;
+import android.media.audiofx.Equalizer;
+import android.media.audiofx.LoudnessEnhancer;
+import android.media.audiofx.Virtualizer;
+import android.widget.LinearLayout;
 import android.app.PictureInPictureParams;
 import android.app.UiModeManager;
 import android.content.Context;
@@ -30,6 +36,11 @@ import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
+import androidx.media3.common.Format;
+import androidx.media3.common.TrackSelectionOverride;
+import androidx.media3.common.Tracks;
+import androidx.media3.common.VideoSize;
+import androidx.media3.ui.AspectRatioFrameLayout;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.exoplayer.DefaultLoadControl;
@@ -68,6 +79,23 @@ public class NativePlayerPlugin extends Plugin {
     private int index, retries;
     private boolean live, full, inPip, triedAlt;
     private HlsMediaSource.Factory hlsFactory;
+    private String aspect = "fit", sound = "normal";
+    private LinearLayout bar;
+    private Equalizer eq;
+    private BassBoost bass;
+    private Virtualizer virt;
+    private LoudnessEnhancer loud;
+    private int fxSession = 0;
+    private static final String[][] ASPECTS = {{"fit", "Fit"}, {"fill", "Fill / Zoom"}, {"stretch", "Stretch"}, {"169", "16:9"}, {"43", "4:3"}};
+    // name, label, low/mid/high (millibels), bass, virtualizer, loudness (millibels)
+    private static final Object[][] SOUNDS = {
+            {"normal", "Normal", 0, 0, 0, 0, 0, 0},
+            {"bass", "Bass boost", 700, 0, 100, 800, 0, 0},
+            {"cinema", "Cinema", 500, -100, 400, 400, 800, 400},
+            {"surround", "Surround (virtual)", 200, 0, 200, 0, 1000, 0},
+            {"voice", "Voice", -300, 500, 100, 0, 0, 300},
+            {"music", "Music", 400, -100, 300, 300, 300, 0},
+            {"night", "Night", -200, 200, 0, 0, 0, 800}};
     private ProgressiveMediaSource.Factory fileFactory;
     // live stream stuck buffering for 20s: reconnect
     private final Runnable stuck = () -> { String u = currentUrl(); if (player != null && live && u != null) { showBanner("Reconnecting…", 2500); prepare(u, 0); } };
@@ -91,6 +119,8 @@ public class NativePlayerPlugin extends Plugin {
         final long start = st == null ? 0L : st.longValue();
         final JSObject rect = call.getObject("rect", new JSObject());
         final boolean wantFull = call.getBoolean("full", false);
+        final String ar = call.getString("aspect", aspect);
+        final String snd = call.getString("sound", sound);
         getActivity().runOnUiThread(() -> {
             try {
                 ensureView();
@@ -98,6 +128,10 @@ public class NativePlayerPlugin extends Plugin {
                 index = idx;
                 live = isLive;
                 readRect(rect);
+                aspect = ar;
+                sound = snd;
+                applyAspect();
+                applySound();
                 view.setShowFastForwardButton(!live);
                 view.setShowRewindButton(!live);
                 load(index, start);
@@ -124,6 +158,64 @@ public class NativePlayerPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void setAspect(PluginCall call) {
+        final String m = call.getString("mode", "fit");
+        getActivity().runOnUiThread(() -> { aspect = m; applyAspect(); call.resolve(); });
+    }
+
+    @PluginMethod
+    public void setSound(PluginCall call) {
+        final String m = call.getString("preset", "normal");
+        getActivity().runOnUiThread(() -> { sound = m; applySound(); call.resolve(); });
+    }
+
+    @PluginMethod
+    public void getQualities(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            JSObject r = new JSObject();
+            JSArray arr = new JSArray();
+            int cur = 0;
+            if (player != null) {
+                Format vf = player.getVideoFormat();
+                if (vf != null) cur = vf.height;
+                java.util.HashSet<Integer> seen = new java.util.HashSet<>();
+                java.util.List<Tracks.Group> groups = player.getCurrentTracks().getGroups();
+                for (int g = 0; g < groups.size(); g++) {
+                    Tracks.Group grp = groups.get(g);
+                    if (grp.getType() != C.TRACK_TYPE_VIDEO) continue;
+                    for (int i = 0; i < grp.length; i++) {
+                        Format f = grp.getTrackFormat(i);
+                        if (!grp.isTrackSupported(i) || f.height <= 0 || !seen.add(f.height)) continue;
+                        JSObject o = new JSObject();
+                        o.put("id", g + ":" + i);
+                        o.put("height", f.height);
+                        o.put("label", f.height + "p");
+                        if (f.bitrate > 0) o.put("note", Math.round(f.bitrate / 1e5) / 10.0 + " Mbps");
+                        o.put("on", grp.isTrackSelected(i) && grp.isSelected() && hasVideoOverride());
+                        arr.put(o);
+                    }
+                }
+            }
+            r.put("options", arr);
+            r.put("current", cur);
+            call.resolve(r);
+        });
+    }
+
+    @PluginMethod
+    public void setQuality(PluginCall call) {
+        final String id = call.getString("id", "-1");
+        getActivity().runOnUiThread(() -> { pickQuality(id); call.resolve(); });
+    }
+
+    @PluginMethod
+    public void popOut(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            if (enterPip(true)) call.resolve(); else call.reject("Picture-in-picture not available");
+        });
+    }
+
+    @PluginMethod
     public void close(PluginCall call) {
         getActivity().runOnUiThread(() -> { JSObject r = state(); release(); call.resolve(r); });
     }
@@ -143,7 +235,10 @@ public class NativePlayerPlugin extends Plugin {
             return true;
         }
         if (!down) return view.dispatchKeyEvent(e);
+        if (k == KeyEvent.KEYCODE_MENU) { showOptions(); return true; }
         if (live && !view.isControllerFullyVisible()) {
+            if (k == KeyEvent.KEYCODE_DPAD_LEFT && full) { notifyListeners("channels", new JSObject()); return true; }
+            if (k == KeyEvent.KEYCODE_DPAD_RIGHT && full) { showOptions(); return true; }
             if (k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_CHANNEL_UP) { zap(-1); return true; }
             if (k == KeyEvent.KEYCODE_DPAD_DOWN || k == KeyEvent.KEYCODE_CHANNEL_DOWN) { zap(1); return true; }
         }
@@ -156,17 +251,34 @@ public class NativePlayerPlugin extends Plugin {
 
     /** Home button while watching: keep playing in a small floating window. */
     public void enterPipIfPlaying() {
+        if (Build.VERSION.SDK_INT >= 31) return;   // Android 12+ pops out by itself (auto-enter)
+        enterPip(false);
+    }
+
+    private boolean enterPip(boolean force) {
         Activity a = getActivity();
-        if (player == null || !player.isPlaying() || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
-        if (!a.getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return;
+        if (player == null || (!force && !player.isPlaying()) || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false;
+        if (!a.getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return false;
         try {
             inPip = true;
             applyLayout();
-            a.enterPictureInPictureMode(new PictureInPictureParams.Builder().setAspectRatio(new Rational(16, 9)).build());
+            return a.enterPictureInPictureMode(pipParams(true));
         } catch (Exception ex) {
             inPip = false;
             applyLayout();
+            return false;
         }
+    }
+
+    private PictureInPictureParams pipParams(boolean autoEnter) {
+        PictureInPictureParams.Builder b = new PictureInPictureParams.Builder().setAspectRatio(new Rational(16, 9));
+        if (Build.VERSION.SDK_INT >= 31) b.setAutoEnterEnabled(autoEnter).setSeamlessResizeEnabled(true);
+        return b.build();
+    }
+
+    private void updateAutoPip() {
+        if (Build.VERSION.SDK_INT < 31) return;
+        try { getActivity().setPictureInPictureParams(pipParams(player != null && player.isPlaying())); } catch (Exception ignored) { }
     }
 
     public void onPipChanged(boolean pip) {
@@ -207,6 +319,20 @@ public class NativePlayerPlugin extends Plugin {
         view.setFullscreenButtonClickListener(isFull -> setFull(isFull));
         box.addView(view, new FrameLayout.LayoutParams(-1, -1));
 
+        // extra buttons along the top in full screen: Channels, Aspect, Quality, Sound, Pop out
+        bar = new LinearLayout(a);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setVisibility(View.GONE);
+        addBarButton("☰ Channels", v -> notifyListeners("channels", new JSObject()));
+        addBarButton("▣ Aspect", v -> aspectDialog());
+        addBarButton("HD Quality", v -> qualityDialog());
+        addBarButton("♫ Sound", v -> soundDialog());
+        addBarButton("⧉ Pop out", v -> enterPip(true));
+        FrameLayout.LayoutParams barLp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
+        barLp.setMargins(dp(8), dp(8), dp(8), dp(8));
+        box.addView(bar, barLp);
+        view.setControllerVisibilityListener((PlayerView.ControllerVisibilityListener) vis -> updateBar(vis == View.VISIBLE));
+
         banner = new TextView(a);
         banner.setTextColor(Color.WHITE);
         banner.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
@@ -242,6 +368,7 @@ public class NativePlayerPlugin extends Plugin {
         player = new ExoPlayer.Builder(a, renderers)
                 .setLoadControl(load)
                 .build();
+        player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().setMinVideoSize(0, 700).build());
         view.setPlayer(player);
         player.addListener(new Player.Listener() {
             @Override public void onPlayerError(PlaybackException e) {
@@ -266,6 +393,9 @@ public class NativePlayerPlugin extends Plugin {
                 d.put("message", e.getErrorCodeName());
                 notifyListeners("error", d);
             }
+            @Override public void onVideoSizeChanged(VideoSize vs) { handler.post(() -> applyAspect()); }
+            @Override public void onAudioSessionIdChanged(int id) { applySound(); }
+            @Override public void onIsPlayingChanged(boolean playing) { updateAutoPip(); }
             @Override public void onPlaybackStateChanged(int s) {
                 if (s == Player.STATE_READY) retries = 0;
                 handler.removeCallbacks(stuck);
@@ -328,6 +458,7 @@ public class NativePlayerPlugin extends Plugin {
             getBridge().getWebView().requestFocus();
         }
         view.setFullscreenButtonState(f);
+        updateBar(view.isControllerFullyVisible());
         applyLayout();
         JSObject d = new JSObject();
         d.put("full", f);
@@ -348,6 +479,7 @@ public class NativePlayerPlugin extends Plugin {
     private void load(int i, long startMs) {
         JSONObject it = items.optJSONObject(i);
         if (it == null) return;
+        if (player != null) player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().clearOverridesOfType(C.TRACK_TYPE_VIDEO).build());
         triedAlt = false;
         retries = 0;
         prepare(it.optString("url"), startMs);
@@ -409,12 +541,186 @@ public class NativePlayerPlugin extends Plugin {
         handler.removeCallbacksAndMessages(null);
         if (box == null) return;
         if (full) setFull(false);
+        releaseFx();
         if (player != null) { player.release(); player = null; }
+        updateAutoPip();
         ViewGroup parent = (ViewGroup) box.getParent();
         if (parent != null) parent.removeView(box);
         box = null;
         view = null;
         banner = null;
+        bar = null;
+    }
+
+    // ---------------- aspect, quality, sound ----------------
+
+    private void applyAspect() {
+        if (view == null) return;
+        AspectRatioFrameLayout frame = view.findViewById(androidx.media3.ui.R.id.exo_content_frame);
+        switch (aspect) {
+            case "fill": view.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_ZOOM); break;
+            case "stretch": view.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FILL); break;
+            default: view.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT);
+        }
+        if (frame != null && ("169".equals(aspect) || "43".equals(aspect))) frame.setAspectRatio("169".equals(aspect) ? 16f / 9f : 4f / 3f);
+        else if (frame != null && player != null) {
+            VideoSize vs = player.getVideoSize();
+            if (vs.width > 0 && vs.height > 0) frame.setAspectRatio(vs.width * vs.pixelWidthHeightRatio / vs.height);
+        }
+    }
+
+    private boolean hasVideoOverride() {
+        if (player == null) return false;
+        for (TrackSelectionOverride o : player.getTrackSelectionParameters().overrides.values())
+            if (o.getType() == C.TRACK_TYPE_VIDEO) return true;
+        return false;
+    }
+
+    private void pickQuality(String id) {
+        if (player == null) return;
+        androidx.media3.common.TrackSelectionParameters.Builder b = player.getTrackSelectionParameters().buildUpon().clearOverridesOfType(C.TRACK_TYPE_VIDEO);
+        if (id != null && id.contains(":")) {
+            try {
+                String[] p = id.split(":");
+                Tracks.Group g = player.getCurrentTracks().getGroups().get(Integer.parseInt(p[0]));
+                b.setOverrideForType(new TrackSelectionOverride(g.getMediaTrackGroup(), Integer.parseInt(p[1])));
+            } catch (Exception ignored) { }
+        }
+        player.setTrackSelectionParameters(b.build());
+    }
+
+    private void releaseFx() {
+        try { if (eq != null) eq.release(); } catch (Exception ignored) { }
+        try { if (bass != null) bass.release(); } catch (Exception ignored) { }
+        try { if (virt != null) virt.release(); } catch (Exception ignored) { }
+        try { if (loud != null) loud.release(); } catch (Exception ignored) { }
+        eq = null; bass = null; virt = null; loud = null; fxSession = 0;
+    }
+
+    private void applySound() {
+        if (player == null) return;
+        int sid = player.getAudioSessionId();
+        if (sid == C.AUDIO_SESSION_ID_UNSET || sid == 0) return;
+        Object[] p = SOUNDS[0];
+        for (Object[] x : SOUNDS) if (x[0].equals(sound)) p = x;
+        boolean on = !"normal".equals(p[0]);
+        if (!on && fxSession == 0) return;
+        if (sid != fxSession) {
+            releaseFx();
+            fxSession = sid;
+            try { eq = new Equalizer(0, sid); } catch (Exception e) { eq = null; }
+            try { bass = new BassBoost(0, sid); } catch (Exception e) { bass = null; }
+            try { virt = new Virtualizer(0, sid); } catch (Exception e) { virt = null; }
+            try { loud = new LoudnessEnhancer(sid); } catch (Exception e) { loud = null; }
+        }
+        int lo = (int) p[2], mi = (int) p[3], hi = (int) p[4], bs = (int) p[5], vs = (int) p[6], ld = (int) p[7];
+        try {
+            if (eq != null) {
+                short[] range = eq.getBandLevelRange();
+                for (short b = 0; b < eq.getNumberOfBands(); b++) {
+                    int hz = eq.getCenterFreq(b) / 1000;
+                    int lvl = hz < 250 ? lo : hz < 4000 ? mi : hi;
+                    eq.setBandLevel(b, (short) Math.max(range[0], Math.min(range[1], lvl)));
+                }
+                eq.setEnabled(on);
+            }
+        } catch (Exception ignored) { }
+        try { if (bass != null && bass.getStrengthSupported()) { bass.setStrength((short) bs); } if (bass != null) bass.setEnabled(bs > 0); } catch (Exception ignored) { }
+        try { if (virt != null && virt.getStrengthSupported()) { virt.setStrength((short) vs); } if (virt != null) virt.setEnabled(vs > 0); } catch (Exception ignored) { }
+        try { if (loud != null) { loud.setTargetGain(ld); loud.setEnabled(ld > 0); } } catch (Exception ignored) { }
+    }
+
+    // ---------------- full-screen buttons and dialogs ----------------
+
+    private void addBarButton(String text, View.OnClickListener click) {
+        TextView b = new TextView(getActivity());
+        b.setText(text);
+        b.setTextColor(Color.WHITE);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        b.setBackgroundColor(0xDD1E2737);
+        b.setPadding(dp(12), dp(8), dp(12), dp(8));
+        b.setFocusable(true);
+        b.setClickable(true);
+        b.setOnClickListener(click);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+        lp.setMarginStart(dp(6));
+        bar.addView(b, lp);
+    }
+
+    private void updateBar(boolean controllerVisible) {
+        if (bar == null) return;
+        bar.setVisibility(full && controllerVisible && !inPip ? View.VISIBLE : View.GONE);
+        bar.getChildAt(0).setVisibility(live ? View.VISIBLE : View.GONE);
+    }
+
+    private void showOptions() {
+        String[] opts = live ? new String[]{"Channels", "Aspect ratio", "Picture quality", "Sound", "Pop out"}
+                : new String[]{"Aspect ratio", "Picture quality", "Sound", "Pop out"};
+        new AlertDialog.Builder(getActivity()).setTitle("Options").setItems(opts, (d, w) -> {
+            String o = opts[w];
+            if (o.equals("Channels")) notifyListeners("channels", new JSObject());
+            else if (o.startsWith("Aspect")) aspectDialog();
+            else if (o.startsWith("Picture")) qualityDialog();
+            else if (o.equals("Sound")) soundDialog();
+            else enterPip(true);
+        }).show();
+    }
+
+    private void aspectDialog() {
+        String[] labels = new String[ASPECTS.length];
+        int cur = 0;
+        for (int i = 0; i < ASPECTS.length; i++) { labels[i] = ASPECTS[i][1]; if (ASPECTS[i][0].equals(aspect)) cur = i; }
+        new AlertDialog.Builder(getActivity()).setTitle("Aspect ratio").setSingleChoiceItems(labels, cur, (d, w) -> {
+            aspect = ASPECTS[w][0];
+            applyAspect();
+            JSObject o = new JSObject(); o.put("aspect", aspect); notifyListeners("prefs", o);
+            d.dismiss();
+        }).show();
+    }
+
+    private void soundDialog() {
+        String[] labels = new String[SOUNDS.length];
+        int cur = 0;
+        for (int i = 0; i < SOUNDS.length; i++) { labels[i] = (String) SOUNDS[i][1]; if (SOUNDS[i][0].equals(sound)) cur = i; }
+        new AlertDialog.Builder(getActivity()).setTitle("Sound").setSingleChoiceItems(labels, cur, (d, w) -> {
+            sound = (String) SOUNDS[w][0];
+            applySound();
+            JSObject o = new JSObject(); o.put("sound", sound); notifyListeners("prefs", o);
+            d.dismiss();
+        }).show();
+    }
+
+    private void qualityDialog() {
+        if (player == null) return;
+        java.util.List<String> labels = new java.util.ArrayList<>(), ids = new java.util.ArrayList<>();
+        java.util.HashSet<Integer> seen = new java.util.HashSet<>();
+        int lower = 0;
+        java.util.List<Tracks.Group> groups = player.getCurrentTracks().getGroups();
+        for (int g = 0; g < groups.size(); g++) {
+            Tracks.Group grp = groups.get(g);
+            if (grp.getType() != C.TRACK_TYPE_VIDEO) continue;
+            for (int i = 0; i < grp.length; i++) {
+                Format f = grp.getTrackFormat(i);
+                if (!grp.isTrackSupported(i) || f.height <= 0 || !seen.add(f.height)) continue;
+                if (f.height < 700) { lower++; continue; }
+                labels.add(f.height + "p");
+                ids.add(g + ":" + i);
+            }
+        }
+        Format vf = player.getVideoFormat();
+        int curH = vf == null ? 0 : vf.height;
+        if (labels.size() <= 1) {
+            String msg = labels.size() == 1 && lower > 0 ? "Locked to " + labels.get(0) + ", the best this stream offers."
+                    : "Your provider sends this stream in one quality only" + (curH > 0 ? " (" + curH + "p)." : ".");
+            showBanner(msg, 4000);
+            return;
+        }
+        labels.add(0, "Auto (never below 720p)");
+        ids.add(0, "-1");
+        new AlertDialog.Builder(getActivity()).setTitle("Picture quality").setItems(labels.toArray(new String[0]), (d, w) -> {
+            pickQuality(ids.get(w));
+            showBanner("Quality: " + labels.get(w), 2500);
+        }).show();
     }
 
     private int dp(int v) {

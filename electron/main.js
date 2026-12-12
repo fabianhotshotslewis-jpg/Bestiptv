@@ -62,6 +62,24 @@ ipcMain.handle('rec-start', async (e, { url, file }) => {
   });
 });
 ipcMain.handle('rec-stop', async () => { stopRec(); return { ok: true }; });
+// Pop out: shrink to a small always-on-top video window in the corner, and back
+let normalBounds = null;
+ipcMain.handle('pop-out', async (e, on) => {
+  if(!win) return;
+  const { screen } = require('electron');
+  if(on){
+    if(win.isFullScreen()) win.setFullScreen(false);
+    normalBounds = win.getBounds();
+    const wa = screen.getDisplayMatching(normalBounds).workArea, w = 480, h = 270;
+    win.setMinimumSize(320, 180);
+    win.setAlwaysOnTop(true, 'floating');
+    win.setBounds({ x: wa.x + wa.width - w - 16, y: wa.y + wa.height - h - 16, width: w, height: h });
+  } else {
+    win.setAlwaysOnTop(false);
+    win.setMinimumSize(900, 560);
+    if(normalBounds) win.setBounds(normalBounds);
+  }
+});
 ipcMain.handle('rec-open', async () => { fs.mkdirSync(recDir(), { recursive: true }); shell.openPath(recDir()); });
 
 app.whenReady().then(createWindow);
