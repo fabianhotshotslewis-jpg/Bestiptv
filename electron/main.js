@@ -83,6 +83,19 @@ ipcMain.handle('pop-out', async (e, on) => {
 // Updates: download the new version, start it, and close this one
 ipcMain.handle('update-install', async (e, { url, name }) => {
   const portable = process.env.PORTABLE_EXECUTABLE_DIR;
+  if(!portable){
+    // Installed copy: standard updater. Downloads in the background, installs silently, reopens IslandView.
+    const { autoUpdater } = require('electron-updater');
+    autoUpdater.autoDownload = false;
+    autoUpdater.removeAllListeners('download-progress');
+    autoUpdater.on('download-progress', p => win.webContents.send('update-progress', Math.floor(p.percent)));
+    const r = await autoUpdater.checkForUpdates();
+    if(!r || !r.updateInfo) throw new Error('No update found');
+    await autoUpdater.downloadUpdate();
+    win.webContents.send('update-progress', 100);
+    setTimeout(() => autoUpdater.quitAndInstall(true, true), 600);   // silent install, then start the new version
+    return { ok: true };
+  }
   const target = path.join(portable || app.getPath('temp'), name);
   await new Promise((resolve, reject) => {
     fetchStream(url, 0, (err, res) => {

@@ -47,6 +47,8 @@ jobs:
           name: IslandView-Windows
           path: |
             dist/*.exe
+            dist/latest.yml
+            dist/*.blockmap
 
   release:
     needs: [android, windows]

@@ -1,12 +1,13 @@
 package com.fabianlewis.islandview;
 
+import android.app.PendingIntent;
 import android.content.Context;
+import android.content.pm.PackageInstaller;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
 
-import androidx.core.content.FileProvider;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -15,6 +16,8 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.OutputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
@@ -45,16 +48,47 @@ public class AppUpdaterPlugin extends Plugin {
                 dir.mkdirs();
                 File apk = new File(dir, "IslandView-update.apk");
                 download(url, apk);
-                Uri uri = FileProvider.getUriForFile(ctx, ctx.getPackageName() + ".fileprovider", apk);
-                Intent i = new Intent(Intent.ACTION_VIEW);
-                i.setDataAndType(uri, "application/vnd.android.package-archive");
-                i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-                ctx.startActivity(i);
+                installApk(ctx, apk);
                 call.resolve(new JSObject());
             } catch (Exception e) {
                 call.reject(e.getMessage() == null ? "Download failed" : e.getMessage());
             }
         }).start();
+    }
+
+    @Override
+    public void load() {
+        InstallResultReceiver.plugin = this;
+    }
+
+    /** Hand the APK to Android's installer; it shows the "Update this app?" screen. */
+    private void installApk(Context ctx, File apk) throws Exception {
+        PackageInstaller pi = ctx.getPackageManager().getPackageInstaller();
+        PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+        params.setAppPackageName(ctx.getPackageName());
+        if (Build.VERSION.SDK_INT >= 31) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
+        int id = pi.createSession(params);
+        try (PackageInstaller.Session session = pi.openSession(id)) {
+            try (OutputStream o = session.openWrite("islandview", 0, apk.length()); FileInputStream in = new FileInputStream(apk)) {
+                byte[] buf = new byte[64 * 1024];
+                int n;
+                while ((n = in.read(buf)) > 0) o.write(buf, 0, n);
+                session.fsync(o);
+            }
+            Intent cb = new Intent(ctx, InstallResultReceiver.class);
+            int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
+            PendingIntent sender = PendingIntent.getBroadcast(ctx, id, cb, flags);
+            session.commit(sender.getIntentSender());
+        }
+    }
+
+    void report(int status, String message) {
+        JSObject d = new JSObject();
+        d.put("code", status);
+        d.put("ok", status == PackageInstaller.STATUS_SUCCESS);
+        d.put("waiting", status == PackageInstaller.STATUS_PENDING_USER_ACTION);
+        if (message != null) d.put("message", message);
+        notifyListeners("status", d);
     }
 
     private void download(String link, File out) throws Exception {

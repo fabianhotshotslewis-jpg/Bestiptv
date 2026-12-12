@@ -13,6 +13,7 @@
   "dependencies": {
     "@capacitor/app": "^8.1.2",
     "@capacitor/core": "^8.6.3",
+    "electron-updater": "^6.8.11",
     "hls.js": "^1.7.5",
     "mpegts.js": "^1.8.2"
   },
@@ -43,10 +44,17 @@
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
-      "artifactName": "IslandView-Setup-${version}.${ext}"
+      "artifactName": "IslandView-Setup-${version}.${ext}",
+      "differentialPackage": true
     },
     "portable": {
       "artifactName": "IslandView-Portable-${version}.${ext}"
-    }
+    },
+    "publish": [
+      {
+        "provider": "generic",
+        "url": "https://github.com/fabianhotshotslewis-jpg/Bestiptv/releases/latest/download"
+      }
+    ]
   }
 }

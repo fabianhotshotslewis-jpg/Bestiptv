@@ -740,7 +740,7 @@ async function renderSettings(){
   </div>
   <div class="box"><h3>App updates</h3>
     <div class="row"><span>${APP_BUILD ? 'IslandView build ' + APP_BUILD : 'Development version'}</span><button class="btn alt f" id="sUpd">Check for updates</button></div>
-    <details class="help"><summary class="f">How updates work</summary><p>IslandView checks for a new version when it starts and every few hours. When one is ready, a bar at the top offers to install it. On Android, the first time you'll be asked to allow IslandView to install updates. On Windows, the installer opens and IslandView restarts on the new version.</p></details>
+    <details class="help"><summary class="f">How updates work</summary><p>IslandView checks for a new version when it starts and every few hours. When one is ready, a bar at the top offers to install it. On Android, the first time you'll be asked to allow IslandView to install updates. On Windows, the update downloads in the background, installs without any setup screens, and IslandView reopens by itself.</p></details>
   </div>
   <div class="box"><h3>Theme</h3>
     <div class="themes">${THEMES.map(t => `<button class="theme f ${S.prefs.theme===t[0]?'on':''}" data-theme="${t[0]}"><i style="background:linear-gradient(135deg,${t[2]} 55%,${t[3]})"></i><span>${t[1]}</span></button>`).join('')}</div>
@@ -1271,7 +1271,16 @@ if(IS_NATIVE && CAP.Plugins.App){
 }
 
 /* ================= updates ================= */
-let upd = null, updBusy = false;
+let upd = null, updBusy = false, updFallback = null;
+if(NP && CAP.Plugins.AppUpdater){
+  CAP.Plugins.AppUpdater.addListener('status', d => {
+    clearTimeout(updFallback);
+    if(d.waiting){ $('#updGo').textContent = 'Confirm on the Android screen'; return; }
+    if(d.ok) return;   // Android replaces and restarts the app
+    const why = {3: 'The update was cancelled.', 5: 'This update was signed differently from the installed app. Uninstall IslandView, then install the new one from GitHub.', 6: 'Not enough free space on the device.', 7: 'This update is not compatible with your device.'}[d.code] || ('Update failed' + (d.message ? ': ' + d.message : '.'));
+    toast(why, 7000); $('#updGo').textContent = 'Install now';
+  });
+}
 async function checkUpdate(manual){
   if(!APP_BUILD || !(NP || DESK)){ if(manual) toast('Update checks work in the installed app'); return; }
   try{
@@ -1299,11 +1308,21 @@ async function installUpdate(){
       const r = await U.install({url: upd.url});
       h.remove && h.remove();
       if(r && r.needsPermission){ toast('Allow IslandView to install updates, then tap Install now again.', 6000); $('#updGo').textContent = 'Install now'; }
-      else $('#updGo').textContent = 'Opening installer…';
+      else {
+        $('#updGo').textContent = 'Opening installer…';
+        // if Android's install screen hasn't shown up in 20s, offer the manual route
+        clearTimeout(updFallback);
+        updFallback = setTimeout(() => {
+          $('#updT').textContent = "If the update screen didn't appear, download it from GitHub instead.";
+          $('#updGo').textContent = 'Open download page';
+          $('#updGo').onclick = () => window.open(`https://github.com/${REPO}/releases/latest`, '_blank');
+        }, 20000);
+      }
     } else {
-      DESK.onUpdateProgress(p => $('#updGo').textContent = `Downloading ${p}%`);
+      DESK.onUpdateProgress(p => $('#updGo').textContent = p >= 100 ? 'Installing…' : `Downloading ${p}%`);
       await DESK.installUpdate(upd.url, upd.name);
-      $('#updGo').textContent = 'Starting installer…';
+      $('#updT').textContent = 'Installing the update. IslandView will close and reopen by itself in a moment.';
+      $('#updGo').textContent = 'Installing…';
     }
   }catch(e){ toast('Update failed: ' + (e.message || e), 5000); $('#updGo').textContent = 'Install now'; }
   updBusy = false;
