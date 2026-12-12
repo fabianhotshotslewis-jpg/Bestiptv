@@ -1305,6 +1305,8 @@ async function installUpdate(){
 }
 $('#updGo').onclick = installUpdate;
 $('#updLater').onclick = () => { $('#upd').classList.add('hide'); setTopH(); };
+// after an update, say so once
+if(APP_BUILD){ const last = store.get('lastBuild', 0); if(last && APP_BUILD > last) setTimeout(() => toast(`IslandView updated to build ${APP_BUILD}`, 5000), 1500); store.set('lastBuild', APP_BUILD); }
 setTimeout(() => checkUpdate(false), 4000);
 setInterval(() => checkUpdate(false), 6 * 3600e3);
 
