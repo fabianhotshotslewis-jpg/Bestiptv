@@ -74,7 +74,10 @@ body.popped #dragbar{display:block;position:absolute;left:0;right:0;top:0;height
 #search{margin-left:auto;background:var(--panel2);border:1px solid var(--line);border-radius:999px;padding:7px 14px;min-width:160px;max-width:240px;width:30vw}
 #main{flex:1;min-height:0;display:flex}
 .col{overflow-y:auto;min-height:0}
-#cats{width:230px;flex-shrink:0;background:var(--panel);border-right:1px solid var(--line);padding:8px}
+#drawer{width:230px;flex-shrink:0;background:var(--panel);border-right:1px solid var(--line);padding:8px}
+#drawerNav,#menuBtn,#scrim{display:none}
+.dh{font-size:12px;font-weight:700;letter-spacing:.6px;text-transform:uppercase;color:var(--muted);padding:10px 10px 4px}
+@media (min-width:761px){ #drawer.nocats{display:none} }
 .cat{display:flex;justify-content:space-between;gap:8px;width:100%;text-align:left;background:none;border:0;padding:9px 10px;border-radius:8px;color:var(--text)}
 .cat.on{background:var(--panel2);color:var(--accent)}
 .cat small{color:var(--muted)}
@@ -188,8 +191,14 @@ body.docked #dock{display:flex;flex-direction:column;flex-shrink:0}
 .loading{color:var(--muted);padding:20px}
 /* phone */
 @media (max-width:760px){
-  #cats{position:fixed;inset:0;z-index:10;width:100%}
-  #cats.mclosed{display:none}
+  /* slide-out panel: swipe left-to-right or tap ☰ */
+  #drawer{position:fixed;left:0;top:0;bottom:0;z-index:40;width:min(84vw,340px);transform:translateX(-105%);transition:transform .22s ease;box-shadow:6px 0 24px #0008;padding-top:max(8px,env(safe-area-inset-top))}
+  body.drawer #drawer{transform:none}
+  #scrim{position:fixed;inset:0;z-index:39;background:#0009}
+  body.drawer #scrim{display:block}
+  #drawerNav{display:block}
+  #drawerNav .cat{font-weight:600}
+  #menuBtn{display:inline-block;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:6px 11px;font-size:18px;line-height:1;margin-right:2px}
   #liveSplit{flex-direction:column}
   #chInfo{width:100%;max-width:none}
   #top{flex-wrap:nowrap;overflow-x:auto;padding:8px 10px}
@@ -211,6 +220,7 @@ body.docked #dock{display:flex;flex-direction:column;flex-shrink:0}
 <div id="app">
   <div id="upd" class="hide"><span id="updT"></span><button class="btn f" id="updGo">Install now</button><button class="btn alt f" id="updLater">Later</button></div>
   <div id="top">
+    <button class="f" id="menuBtn" aria-label="Menu">☰</button>
     <div id="logo">Island<span>View</span></div>
     <button class="tab f" data-v="live">Live TV</button>
     <button class="tab f" data-v="guide">TV Guide</button>
@@ -223,7 +233,8 @@ body.docked #dock{display:flex;flex-direction:column;flex-shrink:0}
   <div id="dock"><div id="dockVideo"></div><div id="dockInfo"></div></div>
   <div id="side"><div class="hd"><b>Channels</b><button class="btn f" id="sideFull">⛶ Full screen</button></div><div id="sideList"></div></div>
   <div id="main">
-    <div id="cats" class="col mclosed"></div>
+    <div id="drawer" class="col"><div id="drawerNav"></div><div id="cats"></div></div>
+    <div id="scrim"></div>
     <div id="content" class="col"></div>
   </div>
 </div>
@@ -419,7 +430,7 @@ function back(){
   if(document.body.classList.contains('side')){ document.body.classList.remove('side'); goFull(true); return true; }
   if(P && P.full){ goFull(false); return true; }
   if(!$('#login').classList.contains('hide')) return false;
-  if(!$('#cats').classList.contains('mclosed') && innerWidth <= 760){ $('#cats').classList.add('mclosed'); return true; }
+  if(document.body.classList.contains('drawer')){ closeDrawer(); return true; }
   if(S.stack.length > 1){ S.stack.pop(); S.stack[S.stack.length-1](); return true; }
   if(S.stack.length === 1){ S.stack = []; render(); return true; }
   if(S.view !== 'live'){ go('live'); return true; }
@@ -428,7 +439,10 @@ function back(){
 }
 async function render(){
   const v = S.view;
-  $('#cats').classList.toggle('hide', !['live','movies','series','guide'].includes(v));
+  const hasCats = ['live','movies','series','guide'].includes(v);
+  $('#cats').classList.toggle('hide', !hasCats);
+  $('#drawer').classList.toggle('nocats', !hasCats);
+  drawNav();
   if(v === 'live') return renderLive();
   if(v === 'guide') return renderGuide();
   if(v === 'movies') return renderVod();
@@ -446,7 +460,7 @@ async function renderCats(kind, onPick){
   if(!S.cat[kind] || !all.find(c => String(c.category_id) === String(S.cat[kind]))) S.cat[kind] = (shown[0] && String(shown[0].category_id)) || '__all';
   $('#cats').innerHTML = all.map(c => `<button class="cat f ${String(c.category_id)===S.cat[kind]?'on':''}" data-c="${esc(c.category_id)}"><span>${esc(c.category_name)}</span></button>`).join('');
   $('#cats').querySelectorAll('.cat').forEach(b => b.onclick = () => {
-    S.cat[kind] = b.dataset.c; $('#cats').classList.add('mclosed');
+    S.cat[kind] = b.dataset.c; closeDrawer();
     $('#cats').querySelectorAll('.cat').forEach(x => x.classList.toggle('on', x === b));
     onPick();
   });
@@ -460,7 +474,43 @@ function filterItems(kind, items, idKey){
   else if(c !== '__all') out = out.filter(x => String(x.category_id) === c);
   return out;
 }
-const catBtn = () => `<button class="btn alt f mcat" onclick="$('#cats').classList.remove('mclosed')">☰ Categories</button>`;
+const catBtn = () => `<button class="btn alt f mcat" onclick="openDrawer()">☰ Categories</button>`;
+const kindName = {live:'Live TV', guide:'TV Guide', movies:'Movies', series:'Series', favs:'Favourites', settings:'Settings'};
+
+/* ---- slide-out panel (phones): sections + categories ---- */
+function drawNav(){
+  const N = $('#drawerNav');
+  N.innerHTML = '<div class="dh">Go to</div>' + Object.entries(kindName).map(([v, n]) =>
+    `<button class="cat f ${S.view === v ? 'on' : ''}" data-nv="${v}"><span>${{live:'📺',guide:'🗓',movies:'🎬',series:'🎞',favs:'★',settings:'⚙'}[v]}&nbsp; ${n}</span></button>`).join('')
+    + (['live','movies','series','guide'].includes(S.view) ? `<div class="dh">${kindName[S.view]} categories</div>` : '');
+  N.querySelectorAll('[data-nv]').forEach(b => b.onclick = () => {
+    const v = b.dataset.nv;
+    go(v);
+    if(!['live','movies','series','guide'].includes(v)) closeDrawer();   // stay open so a category can be picked
+  });
+}
+function openDrawer(){ drawNav(); document.body.classList.add('drawer'); const on = $('#cats .cat.on') || $('#drawerNav .cat.on'); if(on){ on.scrollIntoView({block:'center'}); if(kbMode) on.focus(); } }
+function closeDrawer(){ document.body.classList.remove('drawer'); }
+$('#menuBtn').onclick = () => document.body.classList.contains('drawer') ? closeDrawer() : openDrawer();
+$('#scrim').onclick = closeDrawer;
+// swipe left-to-right to open, right-to-left to close
+let swipe = null;
+document.addEventListener('touchstart', e => {
+  swipe = null;
+  if(innerWidth > 760 || (P && P.full) || !$('#login').classList.contains('hide') || !$('#menu').classList.contains('hide')) return;
+  if(e.target.closest && e.target.closest('#dockBtns,#guide,#seek,input')) return;   // these scroll sideways themselves
+  const t = e.touches[0];
+  swipe = {x: t.clientX, y: t.clientY, open: document.body.classList.contains('drawer')};
+}, {passive: true});
+document.addEventListener('touchend', e => {
+  if(!swipe) return;
+  const t = e.changedTouches[0], dx = t.clientX - swipe.x, dy = t.clientY - swipe.y;
+  if(Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.8){
+    if(dx > 0 && !swipe.open) openDrawer();
+    if(dx < 0 && swipe.open) closeDrawer();
+  }
+  swipe = null;
+}, {passive: true});
 
 /* ================= LIVE ================= */
 let liveList = [], previewHls = null, infoReq = 0;
