@@ -7,7 +7,7 @@ android {
         applicationId "com.fabianlewis.islandview"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 5
+        versionCode Integer.parseInt(System.getenv("BUILD_NUMBER") ?: "5")
         versionName "1.4"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {

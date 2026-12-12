@@ -176,6 +176,10 @@ body.docked #dock{display:flex;flex-direction:column;flex-shrink:0}
 #osdTimes{display:flex;justify-content:space-between;font-size:12px;color:#d6dde8}
 #recDot{position:absolute;top:16px;right:18px;background:var(--bad);color:#fff;font-weight:800;padding:4px 10px;border-radius:999px}
 #pMsg{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);background:rgba(0,0,0,.8);padding:12px 18px;border-radius:10px;text-align:center;max-width:80vw}
+#upd{position:relative;z-index:25;display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 14px;background:var(--accent);color:#1a1200;font-weight:700}
+#upd span{flex:1}
+#upd .btn{margin:0;padding:6px 12px;background:#1a1200;color:#fff}
+#upd .btn.alt{background:transparent;color:#1a1200;border:1px solid #1a1200}
 #toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--panel2);border:1px solid var(--accent);padding:10px 18px;border-radius:10px;z-index:50}
 .empty{color:var(--muted);padding:30px;text-align:center}
 .loading{color:var(--muted);padding:20px}
@@ -202,6 +206,7 @@ body.docked #dock{display:flex;flex-direction:column;flex-shrink:0}
 </head>
 <body>
 <div id="app">
+  <div id="upd" class="hide"><span id="updT"></span><button class="btn f" id="updGo">Install now</button><button class="btn alt f" id="updLater">Later</button></div>
   <div id="top">
     <div id="logo">Island<span>View</span></div>
     <button class="tab f" data-v="live">Live TV</button>
@@ -272,6 +277,8 @@ body.docked #dock{display:flex;flex-direction:column;flex-shrink:0}
 <script src="vendor/mpegts.js"></script>
 <script>
 "use strict";
+const APP_BUILD = 0;   // filled in by the build server
+const REPO = 'fabianhotshotslewis-jpg/Bestiptv';
 /* ================= platform ================= */
 const CAP = window.Capacitor;
 const IS_NATIVE = !!(CAP && CAP.isNativePlatform && CAP.isNativePlatform());
@@ -728,6 +735,10 @@ async function renderSettings(){
     <div class="row"><span>Connections</span><span>${esc(ui.active_cons ?? '?')} of ${esc(ui.max_connections ?? '?')} in use</span></div>
     <div class="row"><span></span><span><button class="btn alt f" id="sRefresh">↻ Reload channel lists</button><button class="btn alt f" id="sOut">Sign out</button></span></div>
   </div>
+  <div class="box"><h3>App updates</h3>
+    <div class="row"><span>${APP_BUILD ? 'IslandView build ' + APP_BUILD : 'Development version'}</span><button class="btn alt f" id="sUpd">Check for updates</button></div>
+    <details class="help"><summary class="f">How updates work</summary><p>IslandView checks for a new version when it starts and every few hours. When one is ready, a bar at the top offers to install it. On Android, the first time you'll be asked to allow IslandView to install updates. On Windows, the installer opens and IslandView restarts on the new version.</p></details>
+  </div>
   <div class="box"><h3>Theme</h3>
     <div class="themes">${THEMES.map(t => `<button class="theme f ${S.prefs.theme===t[0]?'on':''}" data-theme="${t[0]}"><i style="background:linear-gradient(135deg,${t[2]} 55%,${t[3]})"></i><span>${t[1]}</span></button>`).join('')}</div>
   </div>
@@ -755,6 +766,7 @@ async function renderSettings(){
   $('#sOut').onclick = () => { store.set('cfg', null); S.cfg = null; S.data = {}; showLogin(); };
   $('#sRefresh').onclick = () => { S.data = {}; S.epg = {}; toast('Lists will reload'); go('live'); };
   C.querySelectorAll('[data-fmt]').forEach(b => b.onclick = () => { S.prefs.format = b.dataset.fmt; S.prefs.fmtSet = true; savePrefs(); renderSettings(); });
+ $('#sUpd').onclick = () => checkUpdate(true);
  C.querySelectorAll('.theme').forEach(b => b.onclick = () => { S.prefs.theme = b.dataset.theme; savePrefs(); applyTheme(); renderSettings(); });
   $('#sAr').onclick = () => { aspectMenu(); const t = setInterval(() => { if($('#menu').classList.contains('hide')){ clearInterval(t); if(S.view === 'settings') renderSettings(); } }, 300); };
   $('#sSnd').onclick = () => { soundMenu(); const t = setInterval(() => { if($('#menu').classList.contains('hide')){ clearInterval(t); if(S.view === 'settings') renderSettings(); } }, 300); };
@@ -1252,6 +1264,49 @@ $('#search').addEventListener('input', () => { clearTimeout(searchT); searchT = 
 if(IS_NATIVE && CAP.Plugins.App){
   CAP.Plugins.App.addListener('backButton', () => { if(!back()) CAP.Plugins.App.minimizeApp ? CAP.Plugins.App.minimizeApp() : CAP.Plugins.App.exitApp(); });
 }
+
+/* ================= updates ================= */
+let upd = null, updBusy = false;
+async function checkUpdate(manual){
+  if(!APP_BUILD || !(NP || DESK)){ if(manual) toast('Update checks work in the installed app'); return; }
+  try{
+    const r = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, {headers: {Accept: 'application/vnd.github+json'}});
+    if(!r.ok) throw new Error(r.status);
+    const d = await r.json(), n = +((String(d.tag_name).match(/\d+/) || [0])[0]);
+    const want = NP ? /Android\.apk$/i : (DESK.isPortable ? /Portable.*\.exe$/i : /Setup.*\.exe$/i);
+    const a = (d.assets || []).find(x => want.test(x.name));
+    if(n > APP_BUILD && a){
+      upd = {build: n, url: a.browser_download_url, name: a.name};
+      $('#updT').textContent = `A new version of IslandView is ready (build ${n}).`;
+      $('#upd').classList.remove('hide'); setTopH();
+      return;
+    }
+    if(manual) toast(`You have the latest version (build ${APP_BUILD}).`);
+  }catch(e){ if(manual) toast("Couldn't check for updates right now. If the GitHub repo is private, updates must be downloaded from GitHub."); }
+}
+async function installUpdate(){
+  if(!upd || updBusy) return;
+  updBusy = true; $('#updGo').textContent = 'Downloading…';
+  try{
+    if(NP){
+      const U = CAP.Plugins.AppUpdater;
+      const h = await U.addListener('progress', p => $('#updGo').textContent = `Downloading ${p.percent}%`);
+      const r = await U.install({url: upd.url});
+      h.remove && h.remove();
+      if(r && r.needsPermission){ toast('Allow IslandView to install updates, then tap Install now again.', 6000); $('#updGo').textContent = 'Install now'; }
+      else $('#updGo').textContent = 'Opening installer…';
+    } else {
+      DESK.onUpdateProgress(p => $('#updGo').textContent = `Downloading ${p}%`);
+      await DESK.installUpdate(upd.url, upd.name);
+      $('#updGo').textContent = 'Starting installer…';
+    }
+  }catch(e){ toast('Update failed: ' + (e.message || e), 5000); $('#updGo').textContent = 'Install now'; }
+  updBusy = false;
+}
+$('#updGo').onclick = installUpdate;
+$('#updLater').onclick = () => { $('#upd').classList.add('hide'); setTopH(); };
+setTimeout(() => checkUpdate(false), 4000);
+setInterval(() => checkUpdate(false), 6 * 3600e3);
 
 /* ================= start ================= */
 if(S.cfg) go('live'); else showLogin();

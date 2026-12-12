@@ -17,10 +17,13 @@ jobs:
         with: { node-version: 22, cache: npm }
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 21 }
+      - name: Stamp build number
+        run: sed -i "s/const APP_BUILD = 0;/const APP_BUILD = ${{ github.run_number }};/" www/index.html
       - run: npm ci
       - run: npx cap sync android
       - name: Build APK
         working-directory: android
+        env: { BUILD_NUMBER: "${{ github.run_number }}" }
         run: chmod +x gradlew && ./gradlew assembleRelease --no-daemon
       - run: cp android/app/build/outputs/apk/release/app-release.apk IslandView-Android.apk
       - uses: actions/upload-artifact@v4
@@ -32,6 +35,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
+      - name: Stamp build number
+        shell: bash
+        run: |
+          sed -i "s/const APP_BUILD = 0;/const APP_BUILD = ${{ github.run_number }};/" www/index.html
+          npm version "1.4.${{ github.run_number }}" --no-git-tag-version --allow-same-version
       - run: npm ci
       - run: npx electron-builder --win nsis portable --x64 --publish never
       - uses: actions/upload-artifact@v4
@@ -53,6 +61,7 @@ jobs:
           make_latest: true
           body: |
             **Android (phone, tablet, Android TV, Firestick):** IslandView-Android.apk
-            **Windows installer:** IslandView-Setup-(version).exe
-            **Windows, no install needed:** IslandView-Portable-(version).exe
+            **Windows installer:** IslandView-Setup-….exe
+            **Windows, no install needed:** IslandView-Portable-….exe
+            Already have IslandView? It updates itself: open the app and tap Install when it says an update is ready.
           files: out/*

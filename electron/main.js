@@ -80,6 +80,24 @@ ipcMain.handle('pop-out', async (e, on) => {
     if(normalBounds) win.setBounds(normalBounds);
   }
 });
+// Updates: download the new version, start it, and close this one
+ipcMain.handle('update-install', async (e, { url, name }) => {
+  const portable = process.env.PORTABLE_EXECUTABLE_DIR;
+  const target = path.join(portable || app.getPath('temp'), name);
+  await new Promise((resolve, reject) => {
+    fetchStream(url, 0, (err, res) => {
+      if(err) return reject(err);
+      if(res.statusCode !== 200){ res.resume(); return reject(new Error('Download failed (' + res.statusCode + ')')); }
+      const total = +res.headers['content-length'] || 0; let done = 0, last = -1;
+      const out = fs.createWriteStream(target);
+      res.on('data', c => { done += c.length; const p = total ? Math.floor(done * 100 / total) : 0; if(p !== last && p % 5 === 0){ last = p; win.webContents.send('update-progress', p); } });
+      res.pipe(out); out.on('finish', resolve); out.on('error', reject); res.on('error', reject);
+    });
+  });
+  require('child_process').spawn(target, [], { detached: true, stdio: 'ignore' }).unref();
+  setTimeout(() => app.quit(), 800);
+  return { ok: true };
+});
 ipcMain.handle('rec-open', async () => { fs.mkdirSync(recDir(), { recursive: true }); shell.openPath(recDir()); });
 
 app.whenReady().then(createWindow);
