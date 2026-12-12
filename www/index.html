@@ -159,6 +159,9 @@ body.docked #dock{display:flex;flex-direction:column;flex-shrink:0}
 #dockBtns{display:flex;flex-wrap:wrap;gap:6px}
 #dockBtns .btn{margin:0;padding:8px 12px}
 #dockEpg{margin-top:12px}
+@media (max-width:760px){ .wideOnly{display:none!important} }
+/* the full-screen controls always show the Channels button first and highlighted */
+#pCh{background:var(--accent2);color:#002630;border-color:var(--accent2)}
 #player.docked{inset:auto;z-index:6}
 #player.docked #osd,#player.docked #recDot{display:none}
 #player.docked #pMsg{font-size:13px;padding:8px 12px}
@@ -254,11 +257,11 @@ body.docked #dock{display:flex;flex-direction:column;flex-shrink:0}
     <input id="seek" type="range" min="0" max="1000" value="0" class="f">
     <div id="osdTimes"><span id="tCur">0:00</span><span id="tDur"></span></div>
     <div style="margin-top:8px">
+      <button class="btn f" id="pCh">☰ Channels</button>
       <button class="btn alt f" id="pBack">◀ Half screen</button>
       <button class="btn f" id="pPlay">Pause</button>
       <button class="btn alt f" id="pPrev">▲ Prev channel</button>
       <button class="btn alt f" id="pNext">▼ Next channel</button>
-      <button class="btn alt f" id="pCh">☰ Channels</button>
       <button class="btn alt f" id="pFav">☆ Favourite</button>
       <button class="btn alt f" id="pAr">▣ Aspect</button>
       <button class="btn alt f" id="pQ">HD Quality</button>
@@ -413,7 +416,7 @@ function push(fn){ S.stack.push(fn); fn(); }
 function back(){
   if(!$('#menu').classList.contains('hide')){ closeMenu(); return true; }
   if(document.body.classList.contains('popped')){ popOut(false); return true; }
-  if(document.body.classList.contains('side')){ setSide(false); goFull(true); return true; }
+  if(document.body.classList.contains('side')){ document.body.classList.remove('side'); goFull(true); return true; }
   if(P && P.full){ goFull(false); return true; }
   if(!$('#login').classList.contains('hide')) return false;
   if(!$('#cats').classList.contains('mclosed') && innerWidth <= 760){ $('#cats').classList.add('mclosed'); return true; }
@@ -958,7 +961,7 @@ async function renderDockInfo(){
     <div id="dockBtns">
       <button class="btn f" id="dFull">⛶ Full screen</button>
       <button class="btn rec f" id="dClose">✕ Close</button>
-      ${live ? '<button class="btn alt f" id="dPrev">▲ Prev</button><button class="btn alt f" id="dNext">▼ Next</button>' : ''}
+      ${live ? '<button class="btn alt f wideOnly" id="dSide">☰ Channels</button><button class="btn alt f" id="dPrev">▲ Prev</button><button class="btn alt f" id="dNext">▼ Next</button>' : ''}
       ${o.favKind ? `<button class="btn alt f" id="dFav">${fav ? '★' : '☆'} Favourite</button>` : ''}
       <button class="btn alt f" id="dAr">▣ Aspect</button><button class="btn alt f" id="dQ">HD Quality</button><button class="btn alt f" id="dSnd">♫ Sound</button>
       ${NP || DESK ? '<button class="btn alt f" id="dPop">⧉ Pop out</button>' : ''}
@@ -967,6 +970,7 @@ async function renderDockInfo(){
   $('#dFull').onclick = () => goFull(true);
   $('#dClose').onclick = () => closePlayer();
   if($('#dPrev')){ $('#dPrev').onclick = () => zap(-1); $('#dNext').onclick = () => zap(1); }
+  if($('#dSide')) $('#dSide').onclick = () => setSide(true);
   if($('#dFav')) $('#dFav').onclick = () => { toggleFav(o.favKind, o.favId); renderDockInfo(); };
   if($('#dRec')) $('#dRec').onclick = () => toggleRec().then(renderDockInfo);
   $('#dAr').onclick = aspectMenu; $('#dQ').onclick = qualityMenu; $('#dSnd').onclick = soundMenu;
@@ -984,7 +988,7 @@ $('#pAr').onclick = () => aspectMenu();
 $('#pQ').onclick = () => qualityMenu();
 $('#pSnd').onclick = () => soundMenu();
 $('#pPop').onclick = () => popOut(!document.body.classList.contains('popped'));
-$('#sideFull').onclick = () => { setSide(false); goFull(true); };
+$('#sideFull').onclick = () => { document.body.classList.remove('side'); goFull(true); };
 
 /* ---- pop-up menu ---- */
 let menuBack = null;
@@ -1097,11 +1101,12 @@ function applySound(){
 /* ---- channel sidebar while watching (wide screens) ---- */
 function setSide(on){
   if(!P) return;
-  if(on && (innerWidth <= 760 || P.kind !== 'live' || P.catchup)){ goFull(false); return; }   // phones: list is under the half-screen player
+  // live TV only; on a phone held upright the list under the half-screen player does this job
+  if(on && (P.kind !== 'live' || P.catchup || (innerWidth <= 760 && !(NP && P.full)))){ goFull(false); return; }
   document.body.classList.toggle('side', on);
   if(on){
     P.full = false;
-    if(NP) NP.setFullscreen({full:false}).catch(()=>{});
+    if(NP) NP.setSide({on:true}).catch(()=>{});   // stays sideways and full-screen, video moves right
     if(document.fullscreenElement) document.exitFullscreen().catch(()=>{});
     drawSide();
   }
@@ -1181,7 +1186,7 @@ async function openNative(o){
     index = o.idx;
   } else items = [{url: o.url, title: o.title, sub: o.sub || '', id: o.key || ''}];
   await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));   // let the half-screen area appear first
-  try{ await NP.open({items, index, live, startPosition: Math.floor((o.start||0)*1000), rect: dockRect(), full: !!o.full, aspect: S.prefs.aspect, sound: S.prefs.sound}); }
+  try{ await NP.open({items, index, live, startPosition: Math.floor((o.start||0)*1000), rect: dockRect(), full: !!o.full, side: document.body.classList.contains('side'), aspect: S.prefs.aspect, sound: S.prefs.sound}); }
   catch(e){ toast('Playback problem: '+(e.message || e), 5000); closePlayer(); }
 }
 if(NP){

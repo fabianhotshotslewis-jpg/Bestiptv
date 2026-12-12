@@ -77,7 +77,7 @@ public class NativePlayerPlugin extends Plugin {
     private TextView banner;
     private JSONArray items = new JSONArray();
     private int index, retries;
-    private boolean live, full, inPip, triedAlt;
+    private boolean live, full, inPip, triedAlt, side;
     private HlsMediaSource.Factory hlsFactory;
     private String aspect = "fit", sound = "normal";
     private LinearLayout bar;
@@ -120,6 +120,7 @@ public class NativePlayerPlugin extends Plugin {
         final JSObject rect = call.getObject("rect", new JSObject());
         final boolean wantFull = call.getBoolean("full", false);
         final String ar = call.getString("aspect", aspect);
+        final boolean wantSide = call.getBoolean("side", false);
         final String snd = call.getString("sound", sound);
         getActivity().runOnUiThread(() -> {
             try {
@@ -135,7 +136,7 @@ public class NativePlayerPlugin extends Plugin {
                 view.setShowFastForwardButton(!live);
                 view.setShowRewindButton(!live);
                 load(index, start);
-                setFull(wantFull);
+                if (wantSide && side) applyLayout(); else { side = false; setFull(wantFull); }
                 handler.removeCallbacks(tick);
                 handler.postDelayed(tick, 5000);
                 call.resolve();
@@ -155,6 +156,25 @@ public class NativePlayerPlugin extends Plugin {
     public void setFullscreen(PluginCall call) {
         final boolean f = call.getBoolean("full", false);
         getActivity().runOnUiThread(() -> { if (box != null) setFull(f); call.resolve(); });
+    }
+
+    /** Channel list beside the picture: stay sideways and full-screen, video sits in the area the page gives it. */
+    @PluginMethod
+    public void setSide(PluginCall call) {
+        final boolean on = call.getBoolean("on", true);
+        getActivity().runOnUiThread(() -> {
+            if (box == null) { call.resolve(); return; }
+            side = on;
+            if (on) {
+                full = false;
+                view.setFullscreenButtonState(false);
+                updateBar(false);
+                getBridge().getWebView().requestFocus();
+                applyLayout();
+                JSObject d = new JSObject(); d.put("full", false); notifyListeners("fullscreen", d);
+            }
+            call.resolve();
+        });
     }
 
     @PluginMethod
@@ -444,6 +464,7 @@ public class NativePlayerPlugin extends Plugin {
 
     private void setFull(boolean f) {
         full = f;
+        side = false;
         Activity a = getActivity();
         Window win = a.getWindow();
         WindowInsetsControllerCompat ic = WindowCompat.getInsetsController(win, win.getDecorView());
@@ -540,7 +561,7 @@ public class NativePlayerPlugin extends Plugin {
     private void release() {
         handler.removeCallbacksAndMessages(null);
         if (box == null) return;
-        if (full) setFull(false);
+        if (full || side) setFull(false);
         releaseFx();
         if (player != null) { player.release(); player = null; }
         updateAutoPip();
