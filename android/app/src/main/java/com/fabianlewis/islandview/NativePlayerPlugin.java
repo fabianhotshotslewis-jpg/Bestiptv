@@ -10,6 +10,10 @@ import android.widget.LinearLayout;
 import android.app.PictureInPictureParams;
 import android.app.UiModeManager;
 import android.content.Context;
+import android.content.Intent;
+import android.Manifest;
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
@@ -71,6 +75,14 @@ import org.json.JSONObject;
 @CapacitorPlugin(name = "NativePlayer")
 @OptIn(markerClass = UnstableApi.class)
 public class NativePlayerPlugin extends Plugin {
+    static NativePlayerPlugin instance;
+    private boolean background = true, serviceOn;
+    private long pipExitAt = 0;
+    private String nowTitle = "IslandView";
+
+    @Override
+    public void load() { instance = this; }
+
     private FrameLayout box;
     private PlayerView view;
     private ExoPlayer player;
@@ -121,6 +133,7 @@ public class NativePlayerPlugin extends Plugin {
         final boolean wantFull = call.getBoolean("full", false);
         final String ar = call.getString("aspect", aspect);
         final boolean wantSide = call.getBoolean("side", false);
+        final boolean bg = call.getBoolean("background", true);
         final String snd = call.getString("sound", sound);
         getActivity().runOnUiThread(() -> {
             try {
@@ -131,6 +144,8 @@ public class NativePlayerPlugin extends Plugin {
                 readRect(rect);
                 aspect = ar;
                 sound = snd;
+                background = bg;
+                askNotificationPermission();
                 applyAspect();
                 applySound();
                 view.setShowFastForwardButton(!live);
@@ -302,6 +317,7 @@ public class NativePlayerPlugin extends Plugin {
     }
 
     public void onPipChanged(boolean pip) {
+        if (inPip && !pip) pipExitAt = System.currentTimeMillis();
         inPip = pip;
         if (box != null) applyLayout();
     }
@@ -310,13 +326,18 @@ public class NativePlayerPlugin extends Plugin {
     protected void handleOnPause() {
         super.handleOnPause();
         boolean pip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && getActivity().isInPictureInPictureMode();
-        if (player != null && !pip && !inPip) player.pause();
+        if (player != null && !pip && !inPip && !background) player.pause();
     }
 
     @Override
     protected void handleOnStop() {
         super.handleOnStop();
-        if (player != null) player.pause();   // floating window was closed, or app left
+        if (player == null) return;
+        if (System.currentTimeMillis() - pipExitAt < 2000) {   // the floating window was closed: stop watching
+            stopFromNotification();
+            return;
+        }
+        if (!background) player.pause();   // otherwise keep playing with the screen off
     }
 
     @Override
@@ -389,6 +410,7 @@ public class NativePlayerPlugin extends Plugin {
                 .setLoadControl(load)
                 .build();
         player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().setMinVideoSize(0, 700).build());
+        player.setWakeMode(C.WAKE_MODE_NETWORK);   // keep the connection alive when the screen is off
         view.setPlayer(player);
         player.addListener(new Player.Listener() {
             @Override public void onPlayerError(PlaybackException e) {
@@ -415,7 +437,11 @@ public class NativePlayerPlugin extends Plugin {
             }
             @Override public void onVideoSizeChanged(VideoSize vs) { handler.post(() -> applyAspect()); }
             @Override public void onAudioSessionIdChanged(int id) { applySound(); }
-            @Override public void onIsPlayingChanged(boolean playing) { updateAutoPip(); }
+            @Override public void onIsPlayingChanged(boolean playing) {
+                updateAutoPip();
+                if (box != null) box.setKeepScreenOn(playing);   // screen stays on while watching
+                if (playing) startService();
+            }
             @Override public void onPlaybackStateChanged(int s) {
                 if (s == Player.STATE_READY) retries = 0;
                 handler.removeCallbacks(stuck);
@@ -505,6 +531,8 @@ public class NativePlayerPlugin extends Plugin {
         retries = 0;
         prepare(it.optString("url"), startMs);
         String sub = it.optString("sub", "");
+        nowTitle = it.optString("title", "IslandView");
+        if (serviceOn) startService();
         showBanner(it.optString("title") + (sub.isEmpty() ? "" : "\n" + sub), 3500);
     }
 
@@ -558,8 +586,42 @@ public class NativePlayerPlugin extends Plugin {
         if (player != null && !live) notifyListeners("progress", state());
     }
 
+    private void startService() {
+        if (!background) return;
+        try {
+            Intent i = new Intent(getContext(), PlaybackService.class).putExtra("title", nowTitle);
+            ContextCompat.startForegroundService(getContext(), i);
+            serviceOn = true;
+        } catch (Exception ignored) { }   // e.g. not allowed right now; playback still works in the app
+    }
+
+    private void stopService() {
+        if (!serviceOn) return;
+        serviceOn = false;
+        try { getContext().stopService(new Intent(getContext(), PlaybackService.class)); } catch (Exception ignored) { }
+    }
+
+    private void askNotificationPermission() {
+        if (Build.VERSION.SDK_INT < 33 || !background) return;
+        if (ContextCompat.checkSelfPermission(getContext(), Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return;
+        if (getContext().getSharedPreferences("iv", 0).getBoolean("askedNotif", false)) return;
+        getContext().getSharedPreferences("iv", 0).edit().putBoolean("askedNotif", true).apply();
+        ActivityCompat.requestPermissions(getActivity(), new String[]{Manifest.permission.POST_NOTIFICATIONS}, 4711);
+    }
+
+    /** Stop button in the notification, or the floating window was closed. */
+    void stopFromNotification() {
+        getActivity().runOnUiThread(() -> {
+            if (box == null) { stopService(); return; }
+            JSObject r = state();
+            release();
+            notifyListeners("closed", r);
+        });
+    }
+
     private void release() {
         handler.removeCallbacksAndMessages(null);
+        stopService();
         if (box == null) return;
         if (full || side) setFull(false);
         releaseFx();

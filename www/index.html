@@ -298,7 +298,7 @@ const S = {
   fav: store.get('fav', {live:[], vod:[], series:[]}),
   hidden: store.get('hidden', {live:[], vod:[], series:[]}),
   resume: store.get('resume', {}),
-  prefs: Object.assign({preview:true, theme:'midnight', aspect:'fit', sound:'normal'}, store.get('prefs', {})),
+  prefs: Object.assign({preview:true, theme:'midnight', aspect:'fit', sound:'normal', bgPlay:true}, store.get('prefs', {})),
   data: {}, epg: {}, view: 'live', cat: {live:null, vod:null, series:null}, stack: []
 };
 // Android plays the provider's original MPEG-TS most steadily; Windows uses HLS. A choice made in Settings always wins.
@@ -752,6 +752,7 @@ async function renderSettings(){
   </div>
   <div class="box"><h3>Playback</h3>
     <div class="row"><span>Live stream type</span><span><button class="tog f ${S.prefs.format==='m3u8'?'on':''}" data-fmt="m3u8">HLS</button> <button class="tog f ${S.prefs.format==='ts'?'on':''}" data-fmt="ts">MPEG-TS</button></span></div>
+    ${IS_NATIVE ? `<div class="row"><span>Keep playing when the screen is off</span><button class="tog f ${S.prefs.bgPlay!==false?'on':''}" id="sBg">${S.prefs.bgPlay!==false?'On':'Off'}</button></div>` : ''}
     <div class="row"><span>Start videos in full screen</span><button class="tog f ${S.prefs.startFull?'on':''}" id="sFull">${S.prefs.startFull?'On':'Off'}</button></div>
     ${!IS_NATIVE ? `<div class="row"><span>Channel preview in list</span><button class="tog f ${S.prefs.preview?'on':''}" id="sPrev">${S.prefs.preview?'On':'Off'}</button></div>` : ''}
     <details class="help"><summary class="f">Which stream type should I pick?</summary><p>MPEG-TS is the provider's original format and is usually the steadiest on Android. HLS is used on Windows. If channels buffer, drop sound or won't start, try the other one. Changing this doesn't affect movies or series.</p></details>
@@ -773,6 +774,7 @@ async function renderSettings(){
  C.querySelectorAll('.theme').forEach(b => b.onclick = () => { S.prefs.theme = b.dataset.theme; savePrefs(); applyTheme(); renderSettings(); });
   $('#sAr').onclick = () => { aspectMenu(); const t = setInterval(() => { if($('#menu').classList.contains('hide')){ clearInterval(t); if(S.view === 'settings') renderSettings(); } }, 300); };
   $('#sSnd').onclick = () => { soundMenu(); const t = setInterval(() => { if($('#menu').classList.contains('hide')){ clearInterval(t); if(S.view === 'settings') renderSettings(); } }, 300); };
+  if($('#sBg')) $('#sBg').onclick = () => { S.prefs.bgPlay = S.prefs.bgPlay === false; savePrefs(); renderSettings(); toast('Applies from the next channel or video you open'); };
   $('#sFull').onclick = () => { S.prefs.startFull = !S.prefs.startFull; savePrefs(); renderSettings(); };
   if($('#sPrev')) $('#sPrev').onclick = () => { S.prefs.preview = !S.prefs.preview; savePrefs(); renderSettings(); };
   if($('#sRecDir')) $('#sRecDir').onclick = () => DESK.openRecordings();
@@ -830,6 +832,7 @@ async function openPlayer(o){
   o.full = P ? !!P.full : !!S.prefs.startFull;
   P = o;
   setDock(true);
+  if(DESK && DESK.keepAwake) DESK.keepAwake(true);
   if(document.body.classList.contains('side')) setTimeout(drawSide, 0);
   if(NP){ return openNative(o); }
   const v = $('#vid');
@@ -908,6 +911,7 @@ function closePlayer(){
   if(document.fullscreenElement) document.exitFullscreen().catch(()=>{});
   store.set('resume', S.resume);
   P = null;
+  if(DESK && DESK.keepAwake) DESK.keepAwake(false);
   setDock(false);
   if(S.view === 'live' && p && p.kind === 'live') drawChannels();
   else if(S.stack.length) S.stack[S.stack.length-1]();
@@ -1186,7 +1190,7 @@ async function openNative(o){
     index = o.idx;
   } else items = [{url: o.url, title: o.title, sub: o.sub || '', id: o.key || ''}];
   await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));   // let the half-screen area appear first
-  try{ await NP.open({items, index, live, startPosition: Math.floor((o.start||0)*1000), rect: dockRect(), full: !!o.full, side: document.body.classList.contains('side'), aspect: S.prefs.aspect, sound: S.prefs.sound}); }
+  try{ await NP.open({items, index, live, startPosition: Math.floor((o.start||0)*1000), rect: dockRect(), full: !!o.full, background: S.prefs.bgPlay !== false, side: document.body.classList.contains('side'), aspect: S.prefs.aspect, sound: S.prefs.sound}); }
   catch(e){ toast('Playback problem: '+(e.message || e), 5000); closePlayer(); }
 }
 if(NP){
@@ -1195,6 +1199,13 @@ if(NP){
   NP.addListener('error', d => toast('Playback problem: '+(d && d.message || 'stream unavailable'), 5000));
   NP.addListener('fullscreen', d => { if(P){ P.full = !!d.full; if(!d.full) setTimeout(layoutPlayer, 300); } });
   NP.addListener('channels', () => setSide(true));
+  // stopped from the notification or by closing the floating window
+  NP.addListener('closed', r => {
+    if(!P) return;
+    if(P.key && r && r.duration > 0){ S.resume[P.key] = {pos: r.position/1000, dur: r.duration/1000, t: Date.now()}; store.set('resume', S.resume); }
+    const keep = NP; P = null; document.body.classList.remove('side', 'shrunk'); setDock(false);
+    if(S.view === 'live' && $('#chList')) drawChannels();
+  });
   NP.addListener('prefs', d => { if(d.aspect) S.prefs.aspect = d.aspect; if(d.sound) S.prefs.sound = d.sound; savePrefs(); });
   NP.addListener('zap', d => {
     const s = liveList[d.index]; if(!P || !s) return;

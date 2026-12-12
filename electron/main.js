@@ -111,6 +111,13 @@ ipcMain.handle('update-install', async (e, { url, name }) => {
   setTimeout(() => app.quit(), 800);
   return { ok: true };
 });
+// Don't let the display sleep while something is playing
+const { powerSaveBlocker } = require('electron');
+let awakeId = null;
+ipcMain.handle('keep-awake', async (e, on) => {
+  if(on && awakeId === null) awakeId = powerSaveBlocker.start('prevent-display-sleep');
+  if(!on && awakeId !== null){ powerSaveBlocker.stop(awakeId); awakeId = null; }
+});
 ipcMain.handle('rec-open', async () => { fs.mkdirSync(recDir(), { recursive: true }); shell.openPath(recDir()); });
 
 app.whenReady().then(createWindow);
