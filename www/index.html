@@ -232,9 +232,11 @@ const S = {
   fav: store.get('fav', {live:[], vod:[], series:[]}),
   hidden: store.get('hidden', {live:[], vod:[], series:[]}),
   resume: store.get('resume', {}),
-  prefs: Object.assign({format:'m3u8', preview:true}, store.get('prefs', {})),
+  prefs: Object.assign({preview:true}, store.get('prefs', {})),
   data: {}, epg: {}, view: 'live', cat: {live:null, vod:null, series:null}, stack: []
 };
+// Android plays the provider's original MPEG-TS most steadily; Windows uses HLS. A choice made in Settings always wins.
+if(!S.prefs.fmtSet) S.prefs.format = IS_NATIVE ? 'ts' : 'm3u8';
 const saveFav = () => store.set('fav', S.fav);
 const saveHidden = () => store.set('hidden', S.hidden);
 const savePrefs = () => store.set('prefs', S.prefs);
@@ -668,7 +670,7 @@ async function renderSettings(){
     <div class="row"><span>Live stream type</span><span><button class="tog f ${S.prefs.format==='m3u8'?'on':''}" data-fmt="m3u8">HLS</button> <button class="tog f ${S.prefs.format==='ts'?'on':''}" data-fmt="ts">MPEG-TS</button></span></div>
     <div class="row"><span>Start videos in full screen</span><button class="tog f ${S.prefs.startFull?'on':''}" id="sFull">${S.prefs.startFull?'On':'Off'}</button></div>
     ${!IS_NATIVE ? `<div class="row"><span>Channel preview in list</span><button class="tog f ${S.prefs.preview?'on':''}" id="sPrev">${S.prefs.preview?'On':'Off'}</button></div>` : ''}
-    <details class="help"><summary class="f">Which stream type should I pick?</summary><p>HLS works with most providers and is the default. If channels buffer a lot or won't start, try MPEG-TS. Changing this doesn't affect movies or series.</p></details>
+    <details class="help"><summary class="f">Which stream type should I pick?</summary><p>MPEG-TS is the provider's original format and is usually the steadiest on Android. HLS is used on Windows. If channels buffer, drop sound or won't start, try the other one. Changing this doesn't affect movies or series.</p></details>
   </div>
   ${DESK ? `<div class="box"><h3>Recordings</h3>
     <div class="row"><span>Recordings are saved to your Videos\\IslandView folder.</span><button class="btn alt f" id="sRecDir">Open folder</button></div>
@@ -682,7 +684,7 @@ async function renderSettings(){
     <p>Arrows move around. OK/Enter selects. Videos start in half screen so you can keep browsing. ⛶ Full screen enlarges the picture; Back returns to half screen, and ✕ Close stops it. Back/Esc goes back. While watching live TV: Up/Down changes channel. While watching a movie: Left/Right skips 10 seconds, OK pauses.</p></details></div>`;
   $('#sOut').onclick = () => { store.set('cfg', null); S.cfg = null; S.data = {}; showLogin(); };
   $('#sRefresh').onclick = () => { S.data = {}; S.epg = {}; toast('Lists will reload'); go('live'); };
-  C.querySelectorAll('[data-fmt]').forEach(b => b.onclick = () => { S.prefs.format = b.dataset.fmt; savePrefs(); renderSettings(); });
+  C.querySelectorAll('[data-fmt]').forEach(b => b.onclick = () => { S.prefs.format = b.dataset.fmt; S.prefs.fmtSet = true; savePrefs(); renderSettings(); });
   $('#sFull').onclick = () => { S.prefs.startFull = !S.prefs.startFull; savePrefs(); renderSettings(); };
   if($('#sPrev')) $('#sPrev').onclick = () => { S.prefs.preview = !S.prefs.preview; savePrefs(); renderSettings(); };
   if($('#sRecDir')) $('#sRecDir').onclick = () => DESK.openRecordings();
@@ -718,7 +720,8 @@ function attachMedia(v, url, keep){
     // tuned for smooth IPTV: keep a healthy buffer instead of chasing low delay
     const h = new Hls({enableWorker:true, lowLatencyMode:false, liveSyncDurationCount:4, liveMaxLatencyDurationCount:15,
       maxBufferLength:60, maxMaxBufferLength:120, backBufferLength:30, abrEwmaDefaultEstimate:5e6, startFragPrefetch:true,
-      manifestLoadingMaxRetry:4, levelLoadingMaxRetry:6, fragLoadingMaxRetry:8, nudgeMaxRetry:10});
+      manifestLoadingMaxRetry:4, levelLoadingMaxRetry:6, fragLoadingMaxRetry:8, nudgeMaxRetry:10,
+      maxBufferHole:1, highBufferWatchdogPeriod:3, maxAudioFramesDrift:4, maxLiveSyncPlaybackRate:1});
     h.loadSource(url); h.attachMedia(v); keep(h, 'hls'); return h;
   }
   if(isTs && window.mpegts && mpegts.isSupported()){

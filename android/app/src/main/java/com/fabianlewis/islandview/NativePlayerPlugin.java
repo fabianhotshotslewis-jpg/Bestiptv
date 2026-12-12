@@ -34,7 +34,13 @@ import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.ExoPlayer;
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.exoplayer.DefaultRenderersFactory;
+import androidx.media3.exoplayer.hls.DefaultHlsExtractorFactory;
+import androidx.media3.exoplayer.hls.HlsMediaSource;
+import androidx.media3.exoplayer.source.MediaSource;
+import androidx.media3.exoplayer.source.ProgressiveMediaSource;
+import androidx.media3.extractor.DefaultExtractorsFactory;
+import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory;
 import androidx.media3.ui.PlayerView;
 
 import com.getcapacitor.JSArray;
@@ -61,6 +67,10 @@ public class NativePlayerPlugin extends Plugin {
     private JSONArray items = new JSONArray();
     private int index, retries;
     private boolean live, full, inPip, triedAlt;
+    private HlsMediaSource.Factory hlsFactory;
+    private ProgressiveMediaSource.Factory fileFactory;
+    // live stream stuck buffering for 20s: reconnect
+    private final Runnable stuck = () -> { String u = currentUrl(); if (player != null && live && u != null) { showBanner("Reconnecting…", 2500); prepare(u, 0); } };
     private float rx, ry, rw, rh; // half-screen area, in web (CSS) pixels
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable hideBanner = () -> { if (banner != null) banner.setVisibility(View.GONE); };
@@ -212,17 +222,35 @@ public class NativePlayerPlugin extends Plugin {
                 .setConnectTimeoutMs(15000)
                 .setReadTimeoutMs(20000)
                 .setUserAgent("IslandView/1.0 (Linux; Android)");
+        // Large buffer measured in time, not size, so high-bitrate channels don't run it dry
         DefaultLoadControl load = new DefaultLoadControl.Builder()
-                .setBufferDurationsMs(20000, 60000, 2500, 6000)   // bigger buffer = fewer stalls
+                .setBufferDurationsMs(30000, 90000, 5000, 10000)
+                .setTargetBufferBytes(96 * 1024 * 1024)
+                .setPrioritizeTimeOverSizeThresholds(true)
                 .build();
-        player = new ExoPlayer.Builder(a)
+        // IPTV streams often have imperfect keyframes/timestamps; be forgiving instead of dropping picture or sound
+        int tsFlags = DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES | DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS;
+        DefaultExtractorsFactory extractors = new DefaultExtractorsFactory()
+                .setTsExtractorFlags(tsFlags)
+                .setTsExtractorTimestampSearchBytes(1500 * 188)
+                .setConstantBitrateSeekingEnabled(true);
+        hlsFactory = new HlsMediaSource.Factory(http)
+                .setExtractorFactory(new DefaultHlsExtractorFactory(tsFlags, true))
+                .setAllowChunklessPreparation(true);
+        fileFactory = new ProgressiveMediaSource.Factory(http, extractors);
+        DefaultRenderersFactory renderers = new DefaultRenderersFactory(a).setEnableDecoderFallback(true);
+        player = new ExoPlayer.Builder(a, renderers)
                 .setLoadControl(load)
-                .setMediaSourceFactory(new DefaultMediaSourceFactory(a).setDataSourceFactory(http))
                 .build();
         view.setPlayer(player);
         player.addListener(new Player.Listener() {
             @Override public void onPlayerError(PlaybackException e) {
                 final String url = currentUrl();
+                if (e.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {   // fell behind the live stream: jump back to live
+                    player.seekToDefaultPosition();
+                    player.prepare();
+                    return;
+                }
                 if (retries < 3 && e.errorCode >= 2000 && e.errorCode < 3000) {   // dropped connection: reconnect
                     retries++;
                     handler.postDelayed(() -> { if (player != null && url != null) prepare(url, 0); }, 1500);
@@ -240,6 +268,8 @@ public class NativePlayerPlugin extends Plugin {
             }
             @Override public void onPlaybackStateChanged(int s) {
                 if (s == Player.STATE_READY) retries = 0;
+                handler.removeCallbacks(stuck);
+                if (s == Player.STATE_BUFFERING && live) handler.postDelayed(stuck, 20000);
                 if (s == Player.STATE_ENDED && !live) {
                     sendProgress();
                     JSObject d = new JSObject();
@@ -326,7 +356,18 @@ public class NativePlayerPlugin extends Plugin {
     }
 
     private void prepare(String url, long startMs) {
-        player.setMediaItem(MediaItem.fromUri(url), startMs > 0 ? startMs : C.TIME_UNSET);
+        MediaItem.Builder mb = new MediaItem.Builder().setUri(url);
+        if (live) {
+            // sit further back from the live edge and never speed up/slow down (that causes sound glitches)
+            mb.setLiveConfiguration(new MediaItem.LiveConfiguration.Builder()
+                    .setTargetOffsetMs(15000)
+                    .setMinPlaybackSpeed(1f)
+                    .setMaxPlaybackSpeed(1f)
+                    .build());
+        }
+        MediaItem item = mb.build();
+        MediaSource src = url.contains(".m3u8") ? hlsFactory.createMediaSource(item) : fileFactory.createMediaSource(item);
+        player.setMediaSource(src, startMs > 0 ? startMs : C.TIME_UNSET);
         player.prepare();
         player.setPlayWhenReady(true);
     }
