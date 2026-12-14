@@ -274,7 +274,10 @@ body.docked #dock{display:flex;flex-direction:column;flex-shrink:0}
     <div style="margin-top:8px">
       <button class="btn f" id="pCh">☰ Channels</button>
       <button class="btn alt f" id="pBack">◀ Half screen</button>
+      <button class="btn alt f hide" id="pRw">⟲ 10s</button>
       <button class="btn f" id="pPlay">Pause</button>
+      <button class="btn alt f hide" id="pFf">10s ⟳</button>
+      <button class="btn rec f hide" id="pLive">● Live</button>
       <button class="btn alt f" id="pPrev">▲ Prev channel</button>
       <button class="btn alt f" id="pNext">▼ Next channel</button>
       <button class="btn alt f" id="pFav">☆ Favourite</button>
@@ -809,9 +812,9 @@ async function renderSettings(){
   </div>
   <div class="box"><h3>Playback</h3>
     <div class="row"><span>Live stream type</span><span><button class="tog f ${S.prefs.format==='m3u8'?'on':''}" data-fmt="m3u8">HLS</button> <button class="tog f ${S.prefs.format==='ts'?'on':''}" data-fmt="ts">MPEG-TS</button></span></div>
-    ${IS_NATIVE ? `<div class="row"><span>Rewind live TV</span><span>${[[0,'Off'],[15,'15 min'],[30,'30 min'],[60,'60 min']].map(r => `<button class="tog f ${(S.prefs.rewind == null ? 30 : S.prefs.rewind) === r[0] ? 'on' : ''}" data-rw="${r[0]}">${r[1]}</button>`).join(' ')}</span></div>
-    <details class="help"><summary class="f">How rewind works</summary><p>While you watch a live channel, IslandView keeps the last few minutes on your phone, so you can pause, rewind 10 seconds at a time with ⟲, drag back along the bar, or skip forward with ⟳. ● Live in full screen (or Back to live in the options) jumps to what's on now. The picture runs a few seconds behind the provider. The buffer uses one connection, the same as normal watching, and is cleared when you change channel or stop. Longer rewind uses more of the phone's storage: about 1 GB for 30 minutes of an HD channel. If a channel can't be kept, it plays normally without rewind.</p></details>
-    <div class="row"><span>Keep playing when the screen is off</span><button class="tog f ${S.prefs.bgPlay!==false?'on':''}" id="sBg">${S.prefs.bgPlay!==false?'On':'Off'}</button></div>` : ''}
+    ${IS_NATIVE || DESK ? `<div class="row"><span>Rewind live TV</span><span>${[[0,'Off'],[15,'15 min'],[30,'30 min'],[60,'60 min']].map(r => `<button class="tog f ${(S.prefs.rewind == null ? 30 : S.prefs.rewind) === r[0] ? 'on' : ''}" data-rw="${r[0]}">${r[1]}</button>`).join(' ')}</span></div>
+    <details class="help"><summary class="f">How rewind works</summary><p>While you watch a live channel, IslandView keeps the last few minutes on your device, so you can pause, rewind 10 seconds at a time with ⟲, drag back along the bar, or skip forward with ⟳. ● Live jumps back to what's on now (on Android, it's in full screen or under Back to live in the options). On Windows, the , and . keys also rewind and skip. The picture runs a few seconds behind the provider. The buffer uses one connection, the same as normal watching, and is cleared when you change channel or stop. Longer rewind uses more storage: about 1 GB for 30 minutes of an HD channel. If a channel can't be kept, it plays normally without rewind.</p></details>` : ''}
+    ${IS_NATIVE ? `<div class="row"><span>Keep playing when the screen is off</span><button class="tog f ${S.prefs.bgPlay!==false?'on':''}" id="sBg">${S.prefs.bgPlay!==false?'On':'Off'}</button></div>` : ''}
     <div class="row"><span>Start videos in full screen</span><button class="tog f ${S.prefs.startFull?'on':''}" id="sFull">${S.prefs.startFull?'On':'Off'}</button></div>
     ${!IS_NATIVE ? `<div class="row"><span>Channel preview in list</span><button class="tog f ${S.prefs.preview?'on':''}" id="sPrev">${S.prefs.preview?'On':'Off'}</button></div>` : ''}
     <details class="help"><summary class="f">Which stream type should I pick?</summary><p>MPEG-TS is the provider's original format and is usually the steadiest on Android. HLS is used on Windows. If channels buffer, drop sound or won't start, try the other one. Changing this doesn't affect movies or series.</p></details>
@@ -867,8 +870,9 @@ function destroyEngines(){
 function attachMedia(v, url, keep){
   const isTs = /\.ts(\?|$)/i.test(url), isHls = /\.m3u8(\?|$)/i.test(url);
   if(isHls && window.Hls && Hls.isSupported()){
+    const local = /^http:\/\/127\.0\.0\.1:/.test(url);   // the rewind buffer on this computer
     // tuned for smooth IPTV: keep a healthy buffer instead of chasing low delay
-    const h = new Hls({enableWorker:true, lowLatencyMode:false, liveSyncDurationCount:4, liveMaxLatencyDurationCount:15,
+    const h = new Hls({enableWorker:true, lowLatencyMode:false, liveSyncDurationCount: local ? 2 : 4, liveMaxLatencyDurationCount:15,
       maxBufferLength:60, maxMaxBufferLength:120, backBufferLength:30, abrEwmaDefaultEstimate:5e6, startFragPrefetch:true,
       manifestLoadingMaxRetry:4, levelLoadingMaxRetry:6, fragLoadingMaxRetry:8, nudgeMaxRetry:10,
       maxBufferHole:1, highBufferWatchdogPeriod:3, maxAudioFramesDrift:4, maxLiveSyncPlaybackRate:1});
@@ -930,6 +934,7 @@ async function openPlayer(o){
   clearInterval(stallTimer);
   let lastT = -1, stuck = 0;
   stallTimer = setInterval(() => {
+    if(P && P.shift && v.paused && v.ontimeupdate) v.ontimeupdate();   // keep 'behind live' counting while paused
     if(!P || v.paused || v.ended) { stuck = 0; return; }
     if(Math.abs(v.currentTime - lastT) < 0.05){ if((stuck += 2) >= 12){ stuck = 0; netTries = 0; msg('Reconnecting…', true); start(curUrl); } }
     else stuck = 0;
@@ -945,6 +950,15 @@ async function openPlayer(o){
   v.onwaiting = () => msg('Buffering…', true);
   v.onloadedmetadata = () => { if(o.start && isFinite(v.duration)) v.currentTime = o.start; };
   v.ontimeupdate = () => {
+    if(o.shift){
+      const r = shiftRange(v); if(!r) return;
+      const behind = Math.max(0, r.end - v.currentTime);
+      $('#seek').value = Math.round((v.currentTime - r.start) / Math.max(1, r.end - r.start) * 1000);
+      $('#tCur').textContent = behind < 13 ? '' : '−' + fmtT(behind) + ' behind live';
+      $('#tDur').textContent = behind < 13 ? 'LIVE' : 'Rewind: ' + fmtT(r.end - r.start) + ' kept';
+      $('#pLive').classList.toggle('hide', behind < 13);
+      return;
+    }
     if(isFinite(v.duration) && v.duration > 0){
       $('#seek').value = Math.round(v.currentTime / v.duration * 1000);
       $('#tCur').textContent = fmtT(v.currentTime); $('#tDur').textContent = fmtT(v.duration);
@@ -955,16 +969,41 @@ async function openPlayer(o){
   qPick = -1;
   $('#pCh').classList.toggle('hide', !live || !!o.catchup);
   $('#pPop').classList.toggle('hide', !DESK);
+  shiftUi(false);
+  const mins = S.prefs.rewind == null ? 30 : S.prefs.rewind;
+  if(DESK && DESK.rewindStart && live && !o.catchup && mins > 0 && o.stream && !noRewind.has(String(o.stream.stream_id))){
+    msg('Starting…', true);
+    let r = null;
+    try{ r = await DESK.rewindStart(liveUrl(o.stream.stream_id, 'ts'), mins); }catch(e){ r = null; }
+    if(P !== o) return;   // changed channel or closed while starting
+    if(r && r.ok){ o.shift = true; o.url = r.url; o.alt = null; shiftUi(true); $('#pMsg').classList.add('hide'); }
+    else { noRewind.add(String(o.stream.stream_id)); toast('Rewind isn’t available on this channel'); }
+  }
   start(o.url);
   applySound();
   if(o.full){ showOsd(); $('#pBack').focus(); }
 }
+const noRewind = new Set();
+function shiftRange(v){ const s = v.seekable; if(!s || !s.length) return null; return {start: s.start(0), end: s.end(s.length - 1)}; }
+function shiftUi(on){
+  ['#pRw', '#pFf'].forEach(id => $(id).classList.toggle('hide', !on));
+  $('#pLive').classList.add('hide');
+  if(on) $('#seek').classList.remove('hide');
+}
+function shiftBy(sec){
+  const v = $('#vid'), r = P && P.shift && shiftRange(v); if(!r) return;
+  v.currentTime = Math.min(r.end - 2, Math.max(r.start + 0.5, v.currentTime + sec));
+  if(v.paused) v.play().catch(() => {});
+  showOsd();
+}
+function goLiveEdge(){ const v = $('#vid'), r = P && P.shift && shiftRange(v); if(!r) return; v.currentTime = Math.max(r.start, r.end - 6); v.play().catch(() => {}); showOsd(); }
 function msg(t, transient){ const m = $('#pMsg'); m.textContent = t; m.classList.remove('hide'); if(transient){ clearTimeout(m._h); m._h = setTimeout(() => m.classList.add('hide'), 4000); } }
 function closePlayer(){
   const v = $('#vid'), p = P;
   document.body.classList.remove('side', 'shrunk');
   if(document.body.classList.contains('popped')){ document.body.classList.remove('popped'); if(DESK && DESK.popOut) DESK.popOut(false); $('#pPop').textContent = '⧉ Pop out'; }
   clearInterval(stallTimer);
+  if(DESK && DESK.rewindStop) DESK.rewindStop();
   if(NP && p) NP.close().then(r => { if(r && p.key && r.duration > 0){ S.resume[p.key] = {pos: r.position/1000, dur: r.duration/1000, t: Date.now()}; store.set('resume', S.resume); } }).catch(()=>{});
   destroyEngines(); v.pause(); v.removeAttribute('src'); v.load();
   $('#player').classList.add('hide'); $('#player').classList.remove('docked'); $('#player').removeAttribute('style');
@@ -1211,7 +1250,10 @@ async function popOut(on){
 }
 addEventListener('resize', () => { if(P){ setTopH(); layoutPlayer(); applyAspect(); } });
 $('#pFull').onclick = () => { const el = $('#player'); if(document.fullscreenElement) document.exitFullscreen(); else if(el.requestFullscreen) el.requestFullscreen().catch(()=>{}); };
-$('#seek').oninput = () => { const v = $('#vid'); if(isFinite(v.duration)) v.currentTime = $('#seek').value/1000*v.duration; };
+$('#pRw').onclick = () => shiftBy(-10);
+$('#pFf').onclick = () => shiftBy(10);
+$('#pLive').onclick = () => goLiveEdge();
+$('#seek').oninput = () => { const v = $('#vid'); if(P && P.shift){ const r = shiftRange(v); if(r) v.currentTime = r.start + $('#seek').value / 1000 * (r.end - r.start); return; } if(isFinite(v.duration)) v.currentTime = $('#seek').value/1000*v.duration; };
 $('#vid').onclick = () => { showOsd(); };
 $('#player').onmousemove = showOsd;
 
@@ -1320,6 +1362,7 @@ document.addEventListener('keydown', e => {
     if(osdOff || e.target === document.body || e.target === v){
       if(P.kind === 'live' && !P.catchup && (k === 'ArrowUp' || k === 'ArrowDown' || k === 'ChannelUp' || k === 'ChannelDown')){ e.preventDefault(); zap(k === 'ArrowUp' || k === 'ChannelUp' ? -1 : 1); return; }
       if(P.kind === 'live' && !P.catchup && k === 'ArrowLeft' && innerWidth > 760){ e.preventDefault(); setSide(true); return; }
+      if(P.shift && (k === 'MediaRewind' || k === 'MediaFastForward' || k === ',' || k === '.')){ e.preventDefault(); shiftBy(k === 'MediaFastForward' || k === '.' ? 10 : -10); return; }
       if(P.kind !== 'live' || P.catchup){
         if(k === 'ArrowRight' || k === 'ArrowLeft'){ e.preventDefault(); if(isFinite(v.duration)) v.currentTime += (k === 'ArrowRight' ? 10 : -10); showOsd(); return; }
       }

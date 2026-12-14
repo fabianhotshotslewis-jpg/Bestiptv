@@ -1,6 +1,7 @@
 // IslandView desktop shell (Windows). Loads the shared app and handles recording.
 const { app, BrowserWindow, ipcMain, shell, Menu } = require('electron');
 const path = require('path'), fs = require('fs'), http = require('http'), https = require('https');
+const rewind = require('./rewind');
 
 let win, rec = null;
 const recDir = () => path.join(app.getPath('videos'), 'IslandView');
@@ -62,6 +63,10 @@ ipcMain.handle('rec-start', async (e, { url, file }) => {
   });
 });
 ipcMain.handle('rec-stop', async () => { stopRec(); return { ok: true }; });
+// Rewind live TV: keep the last few minutes in a temp folder and play them from there
+ipcMain.handle('rewind-start', async (e, { url, minutes }) => rewind.startRewind(url, path.join(app.getPath('temp'), 'IslandView-rewind'), minutes));
+ipcMain.handle('rewind-stop', async () => { rewind.stopRewind(); return { ok: true }; });
+app.on('will-quit', () => rewind.stopRewind());
 // Pop out: shrink to a small always-on-top video window in the corner, and back
 let normalBounds = null;
 ipcMain.handle('pop-out', async (e, on) => {
