@@ -1,6 +1,7 @@
 package com.fabianlewis.islandview;
 
 import android.app.Activity;
+import java.io.File;
 import android.app.AlertDialog;
 import android.media.audiofx.BassBoost;
 import android.media.audiofx.Equalizer;
@@ -47,6 +48,7 @@ import androidx.media3.common.VideoSize;
 import androidx.media3.ui.AspectRatioFrameLayout;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
@@ -109,8 +111,14 @@ public class NativePlayerPlugin extends Plugin {
             {"music", "Music", 400, -100, 300, 300, 300, 0},
             {"night", "Night", -200, 200, 0, 0, 0, 800}};
     private ProgressiveMediaSource.Factory fileFactory;
+    private HlsMediaSource.Factory localFactory;   // plays the rewind buffer kept on the phone
+    private TimeshiftRecorder rec;
+    private int rewindMin = 30;
+    private boolean shifting = false;   // current channel plays from the rewind buffer
+    private String liveSrc;             // provider address of the current channel
+    private final java.util.HashSet<String> noRewind = new java.util.HashSet<>();   // channels the buffer couldn't record
     // live stream stuck buffering for 20s: reconnect
-    private final Runnable stuck = () -> { String u = currentUrl(); if (player != null && live && u != null) { showBanner("Reconnecting…", 2500); prepare(u, 0); } };
+    private final Runnable stuck = () -> { String u = currentUrl(); if (player != null && live && u != null && !shifting) { showBanner("Reconnecting…", 2500); prepare(u, 0); } };
     private float rx, ry, rw, rh; // half-screen area, in web (CSS) pixels
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable hideBanner = () -> { if (banner != null) banner.setVisibility(View.GONE); };
@@ -135,6 +143,7 @@ public class NativePlayerPlugin extends Plugin {
         final boolean wantSide = call.getBoolean("side", false);
         final boolean bg = call.getBoolean("background", true);
         final String snd = call.getString("sound", sound);
+        final int rw = call.getInt("rewind", 30);
         getActivity().runOnUiThread(() -> {
             try {
                 ensureView();
@@ -145,11 +154,10 @@ public class NativePlayerPlugin extends Plugin {
                 aspect = ar;
                 sound = snd;
                 background = bg;
+                rewindMin = rw;
                 askNotificationPermission();
                 applyAspect();
                 applySound();
-                view.setShowFastForwardButton(!live);
-                view.setShowRewindButton(!live);
                 load(index, start);
                 if (wantSide && side) applyLayout(); else { side = false; setFull(wantFull); }
                 handler.removeCallbacks(tick);
@@ -369,6 +377,7 @@ public class NativePlayerPlugin extends Plugin {
         addBarButton("HD Quality", v -> qualityDialog());
         addBarButton("♫ Sound", v -> soundDialog());
         addBarButton("⧉ Pop out", v -> enterPip(true));
+        addBarButton("● Live", v -> goLive());
         FrameLayout.LayoutParams barLp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
         barLp.setMargins(dp(8), dp(8), dp(8), dp(8));
         box.addView(bar, barLp);
@@ -405,9 +414,14 @@ public class NativePlayerPlugin extends Plugin {
                 .setExtractorFactory(new DefaultHlsExtractorFactory(tsFlags, true))
                 .setAllowChunklessPreparation(true);
         fileFactory = new ProgressiveMediaSource.Factory(http, extractors);
+        localFactory = new HlsMediaSource.Factory(new DefaultDataSource.Factory(a, http))
+                .setExtractorFactory(new DefaultHlsExtractorFactory(tsFlags, true))
+                .setAllowChunklessPreparation(true);
         DefaultRenderersFactory renderers = new DefaultRenderersFactory(a).setEnableDecoderFallback(true);
         player = new ExoPlayer.Builder(a, renderers)
                 .setLoadControl(load)
+                .setSeekBackIncrementMs(10000)
+                .setSeekForwardIncrementMs(10000)
                 .build();
         player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().setMinVideoSize(0, 700).build());
         player.setWakeMode(C.WAKE_MODE_NETWORK);   // keep the connection alive when the screen is off
@@ -415,9 +429,19 @@ public class NativePlayerPlugin extends Plugin {
         player.addListener(new Player.Listener() {
             @Override public void onPlayerError(PlaybackException e) {
                 final String url = currentUrl();
-                if (e.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {   // fell behind the live stream: jump back to live
-                    player.seekToDefaultPosition();
+                if (e.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+                    if (shifting) {   // paused past the start of the rewind buffer: carry on from the oldest part kept
+                        player.seekTo(0);
+                        showBanner("Rewind keeps the last " + rewindMin + " minutes", 3000);
+                    } else player.seekToDefaultPosition();   // fell behind the live stream: jump back to live
                     player.prepare();
+                    return;
+                }
+                if (shifting) {   // the buffer is local; reload it, the recorder handles the provider connection
+                    if (retries < 5) { retries++; handler.postDelayed(() -> { if (player != null && shifting) { player.prepare(); player.setPlayWhenReady(true); } }, 1500); return; }
+                    String src = liveSrc;
+                    stopRec();
+                    if (src != null) { noRewind.add(src); prepareDirect(src, 0); }
                     return;
                 }
                 if (retries < 3 && e.errorCode >= 2000 && e.errorCode < 3000) {   // dropped connection: reconnect
@@ -537,6 +561,86 @@ public class NativePlayerPlugin extends Plugin {
     }
 
     private void prepare(String url, long startMs) {
+        stopRec();
+        if (live && rewindMin > 0 && !noRewind.contains(url) && url.contains("/live/") && (url.endsWith(".ts") || url.endsWith(".m3u8"))) {
+            startRec(url);
+            return;
+        }
+        prepareDirect(url, startMs);
+    }
+
+    /** Live channel with rewind: record it on the phone and play the recording just behind live. */
+    private void startRec(String url) {
+        liveSrc = url;
+        String ts = url.endsWith(".m3u8") ? url.substring(0, url.length() - 5) + ".ts" : url;
+        File dir = new File(getContext().getCacheDir(), "rewind");
+        final TimeshiftRecorder[] me = new TimeshiftRecorder[1];
+        me[0] = new TimeshiftRecorder(ts, dir, rewindMin, "IslandView/1.0 (Linux; Android)", new TimeshiftRecorder.Listener() {
+            @Override public void onReady(String uri) {
+                handler.post(() -> {
+                    if (player == null || rec != me[0]) return;
+                    shifting = true;
+                    setSeekButtons();
+                    handler.removeCallbacks(recTimeout);
+                    MediaItem item = new MediaItem.Builder().setUri(uri)
+                            .setLiveConfiguration(new MediaItem.LiveConfiguration.Builder()
+                                    .setTargetOffsetMs(6000).setMinPlaybackSpeed(1f).setMaxPlaybackSpeed(1f).build())
+                            .build();
+                    player.setMediaSource(localFactory.createMediaSource(item));
+                    player.prepare();
+                    player.setPlayWhenReady(true);
+                });
+            }
+            @Override public void onFailed(String why) {
+                handler.post(() -> {
+                    if (player == null || rec != me[0]) return;
+                    fallBack();
+                });
+            }
+        });
+        rec = me[0];
+        shifting = false;
+        setSeekButtons();
+        rec.start();
+        handler.removeCallbacks(recTimeout);
+        handler.postDelayed(recTimeout, 15000);
+    }
+
+    /** The buffer didn't get going for this channel: play it straight from the provider like before. */
+    private final Runnable recTimeout = () -> { if (rec != null && !shifting) fallBack(); };
+
+    private void fallBack() {
+        String src = liveSrc;
+        stopRec();
+        if (src == null || player == null) return;
+        noRewind.add(src);
+        showBanner("Rewind isn't available on this channel", 3000);
+        prepareDirect(src, 0);
+    }
+
+    private void stopRec() {
+        handler.removeCallbacks(recTimeout);
+        if (rec != null) { rec.stop(); rec = null; }
+        shifting = false;
+        setSeekButtons();
+    }
+
+    private void setSeekButtons() {
+        if (view == null) return;
+        boolean seek = !live || shifting;
+        view.setShowFastForwardButton(seek);
+        view.setShowRewindButton(seek);
+        if (bar != null && bar.getChildCount() > 5) bar.getChildAt(5).setVisibility(shifting && full ? View.VISIBLE : View.GONE);
+    }
+
+    private void goLive() {
+        if (player == null || !shifting) return;
+        player.seekToDefaultPosition();
+        player.setPlayWhenReady(true);
+        showBanner("● Live", 1500);
+    }
+
+    private void prepareDirect(String url, long startMs) {
         MediaItem.Builder mb = new MediaItem.Builder().setUri(url);
         if (live) {
             // sit further back from the live edge and never speed up/slow down (that causes sound glitches)
@@ -622,6 +726,7 @@ public class NativePlayerPlugin extends Plugin {
     private void release() {
         handler.removeCallbacksAndMessages(null);
         stopService();
+        stopRec();
         if (box == null) return;
         if (full || side) setFull(false);
         releaseFx();
@@ -734,14 +839,16 @@ public class NativePlayerPlugin extends Plugin {
         if (bar == null) return;
         bar.setVisibility(full && controllerVisible && !inPip ? View.VISIBLE : View.GONE);
         bar.getChildAt(0).setVisibility(live ? View.VISIBLE : View.GONE);
+        if (bar.getChildCount() > 5) bar.getChildAt(5).setVisibility(shifting ? View.VISIBLE : View.GONE);
     }
 
     private void showOptions() {
-        String[] opts = live ? new String[]{"Channels", "Aspect ratio", "Picture quality", "Sound", "Pop out"}
+        String[] opts = live ? (shifting ? new String[]{"Back to live", "Channels", "Aspect ratio", "Picture quality", "Sound", "Pop out"} : new String[]{"Channels", "Aspect ratio", "Picture quality", "Sound", "Pop out"})
                 : new String[]{"Aspect ratio", "Picture quality", "Sound", "Pop out"};
         new AlertDialog.Builder(getActivity()).setTitle("Options").setItems(opts, (d, w) -> {
             String o = opts[w];
-            if (o.equals("Channels")) notifyListeners("channels", new JSObject());
+            if (o.equals("Back to live")) goLive();
+            else if (o.equals("Channels")) notifyListeners("channels", new JSObject());
             else if (o.startsWith("Aspect")) aspectDialog();
             else if (o.startsWith("Picture")) qualityDialog();
             else if (o.equals("Sound")) soundDialog();
