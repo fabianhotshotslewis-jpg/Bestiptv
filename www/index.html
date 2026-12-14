@@ -94,6 +94,8 @@ body.popped #dragbar{display:block;position:absolute;left:0;right:0;top:0;height
 /* live split */
 #liveSplit{display:flex;gap:12px;height:100%}
 #chList{flex:1;min-width:0;overflow-y:auto}
+.ciHead{display:flex;align-items:flex-start;gap:10px}.ciHead h3{flex:1;margin:0}
+.ciX{display:none;align-items:center;justify-content:center;min-width:44px;height:44px;border-radius:12px;background:var(--panel2);border:1px solid var(--line);color:var(--text);font-size:20px;font-weight:700;cursor:pointer}
 #chInfo{width:38%;max-width:460px;overflow-y:auto;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px}
 #preview{width:100%;aspect-ratio:16/9;background:#000;border-radius:8px;margin-bottom:10px}
 .prog{display:block;width:100%;text-align:left;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-bottom:6px}
@@ -207,6 +209,8 @@ body.docked #dock{display:flex;flex-direction:column;flex-shrink:0}
   #search{min-width:150px;width:150px}
   #chInfo{max-height:48%}
   #chInfo:not(.open){display:none}
+  #chInfo.open{position:fixed;left:0;right:0;bottom:0;z-index:30;max-height:62%;border-radius:16px 16px 0 0;box-shadow:0 -8px 28px #0006;padding-bottom:max(14px,env(safe-area-inset-bottom))}
+  #chInfo .ciX{display:inline-flex}
   .chi{display:inline-block!important}
   .grid{grid-template-columns:repeat(auto-fill,minmax(105px,1fr))}
   #detail .poster{width:140px}
@@ -431,6 +435,7 @@ function back(){
   if(P && P.full){ goFull(false); return true; }
   if(!$('#login').classList.contains('hide')) return false;
   if(document.body.classList.contains('drawer')){ closeDrawer(); return true; }
+  { const ci = $('#chInfo'); if(ci && ci.classList.contains('open') && innerWidth <= 760){ closeChInfo(); return true; } }
   if(S.stack.length > 1){ S.stack.pop(); S.stack[S.stack.length-1](); return true; }
   if(S.stack.length === 1){ S.stack = []; render(); return true; }
   if(S.view !== 'live'){ go('live'); return true; }
@@ -538,7 +543,7 @@ function drawChannels(){
     </button>`).join('') + (liveList.length > max ? `<div class="empty">Showing ${max} of ${liveList.length}. Use search to find more.</div>` : '');
   L.querySelectorAll('.ch').forEach(b => {
     const s = liveList[+b.dataset.i];
-    b.onclick = ev => { if(ev.target.dataset.info){ ev.stopPropagation(); $('#chInfo').classList.add('open'); showChInfo(s); $('#chInfo').scrollIntoView({block:'start'}); return; } playLive(+b.dataset.i); };
+    b.onclick = ev => { if(ev.target.dataset.info){ ev.stopPropagation(); $('#chInfo').classList.add('open'); showChInfo(s); return; } playLive(+b.dataset.i); };
     b.onfocus = () => { if(innerWidth <= 760) return; clearTimeout(b._t); b._t = setTimeout(() => showChInfo(s), 350); };
     b.onmouseenter = b.onfocus;
   });
@@ -553,12 +558,13 @@ async function showChInfo(s){
   const req = ++infoReq, fav = S.fav.live.includes(String(s.stream_id));
   const pv = S.prefs.preview && !IS_NATIVE && !P;
   I.innerHTML = `${pv ? '<video id="preview" muted playsinline></video>' : ''}
-    <h3>${esc(s.name)}</h3>
+    <div class="ciHead"><h3>${esc(s.name)}</h3><button class="ciX f" id="ciX" aria-label="Close guide">✕</button></div>
     <div style="margin:6px 0 10px">
       <button class="btn f" id="ciPlay">▶ Watch</button>
       <button class="btn alt f" id="ciFav">${fav ? '★ Remove favourite' : '☆ Add favourite'}</button>
     </div>
     <div id="ciEpg" class="loading">Loading guide…</div>`;
+  $('#ciX').onclick = closeChInfo;
   $('#ciPlay').onclick = () => playLive(liveList.indexOf(s));
   $('#ciFav').onclick = () => { toggleFav('live', s.stream_id); showChInfo(s); drawChannelsKeepFocus(); };
   if(pv) startPreview(s);
@@ -589,6 +595,7 @@ async function showChInfo(s){
   const liveEl = box.querySelector('.prog.live'); if(liveEl) liveEl.scrollIntoView({block:'nearest'});
 }
 function drawChannelsKeepFocus(){ drawChannels(); }
+function closeChInfo(){ const I = $('#chInfo'); if(!I) return; I.classList.remove('open'); stopPreview(); infoReq++; }
 function startPreview(s){
   const v = $('#preview'); if(!v) return;
   stopPreview();
