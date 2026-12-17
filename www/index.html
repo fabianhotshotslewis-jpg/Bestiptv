@@ -814,6 +814,9 @@ async function renderSettings(){
     <div class="row"><span>Live stream type</span><span><button class="tog f ${S.prefs.format==='m3u8'?'on':''}" data-fmt="m3u8">HLS</button> <button class="tog f ${S.prefs.format==='ts'?'on':''}" data-fmt="ts">MPEG-TS</button></span></div>
     ${IS_NATIVE || DESK ? `<div class="row"><span>Rewind live TV</span><span>${[[0,'Off'],[15,'15 min'],[30,'30 min'],[60,'60 min']].map(r => `<button class="tog f ${(S.prefs.rewind == null ? 30 : S.prefs.rewind) === r[0] ? 'on' : ''}" data-rw="${r[0]}">${r[1]}</button>`).join(' ')}</span></div>
     <details class="help"><summary class="f">How rewind works</summary><p>While you watch a live channel, IslandView keeps the last few minutes on your device, so you can pause, rewind 10 seconds at a time with ⟲, drag back along the bar, or skip forward with ⟳. ● Live jumps back to what's on now (on Android, it's in full screen or under Back to live in the options). On Windows, the , and . keys also rewind and skip. The picture runs a few seconds behind the provider. The buffer uses one connection, the same as normal watching, and is cleared when you change channel or stop. Longer rewind uses more storage: about 1 GB for 30 minutes of an HD channel. If a channel can't be kept, it plays normally without rewind.</p></details>` : ''}
+    ${IS_NATIVE ? `<div class="row"><span>Match TV refresh rate</span><button class="tog f ${S.prefs.matchRate!==false?'on':''}" id="sRate">${S.prefs.matchRate!==false?'On':'Off'}</button></div>
+    <div class="row"><span>Show playback info</span><button class="tog f ${S.prefs.stats?'on':''}" id="sStats">${S.prefs.stats?'On':'Off'}</button></div>
+    <details class="help"><summary class="f">Smooth picture on a TV</summary><p>Most channels here are made at 25 or 50 frames a second, while TVs usually run at 60, which makes movement judder. With Match TV refresh rate on, an Android TV or Fire TV switches to a matching rate when a channel starts (the screen may go black for a second). Show playback info puts the picture size, frame rate, dropped frames, buffer and source in the corner, which helps find the cause of any choppiness. If the picture is choppy only with Rewind on, set Rewind live TV to Off.</p></details>` : ''}
     ${IS_NATIVE ? `<div class="row"><span>Keep playing when the screen is off</span><button class="tog f ${S.prefs.bgPlay!==false?'on':''}" id="sBg">${S.prefs.bgPlay!==false?'On':'Off'}</button></div>` : ''}
     <div class="row"><span>Start videos in full screen</span><button class="tog f ${S.prefs.startFull?'on':''}" id="sFull">${S.prefs.startFull?'On':'Off'}</button></div>
     ${!IS_NATIVE ? `<div class="row"><span>Channel preview in list</span><button class="tog f ${S.prefs.preview?'on':''}" id="sPrev">${S.prefs.preview?'On':'Off'}</button></div>` : ''}
@@ -837,6 +840,8 @@ async function renderSettings(){
   $('#sAr').onclick = () => { aspectMenu(); const t = setInterval(() => { if($('#menu').classList.contains('hide')){ clearInterval(t); if(S.view === 'settings') renderSettings(); } }, 300); };
   $('#sSnd').onclick = () => { soundMenu(); const t = setInterval(() => { if($('#menu').classList.contains('hide')){ clearInterval(t); if(S.view === 'settings') renderSettings(); } }, 300); };
   C.querySelectorAll('[data-rw]').forEach(b => b.onclick = () => { S.prefs.rewind = +b.dataset.rw; savePrefs(); renderSettings(); toast('Applies from the next channel you open'); });
+  if($('#sRate')) $('#sRate').onclick = () => { S.prefs.matchRate = S.prefs.matchRate === false; savePrefs(); renderSettings(); toast('Applies from the next channel you open'); };
+  if($('#sStats')) $('#sStats').onclick = () => { S.prefs.stats = !S.prefs.stats; savePrefs(); renderSettings(); toast('Applies from the next channel you open. In full screen, Options → Playback info turns it on or off straight away.'); };
   if($('#sBg')) $('#sBg').onclick = () => { S.prefs.bgPlay = S.prefs.bgPlay === false; savePrefs(); renderSettings(); toast('Applies from the next channel or video you open'); };
   $('#sFull').onclick = () => { S.prefs.startFull = !S.prefs.startFull; savePrefs(); renderSettings(); };
   if($('#sPrev')) $('#sPrev').onclick = () => { S.prefs.preview = !S.prefs.preview; savePrefs(); renderSettings(); };
@@ -1292,7 +1297,7 @@ async function openNative(o){
     index = o.idx;
   } else items = [{url: o.url, title: o.title, sub: o.sub || '', id: o.key || ''}];
   await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));   // let the half-screen area appear first
-  try{ await NP.open({items, index, live, startPosition: Math.floor((o.start||0)*1000), rect: dockRect(), full: !!o.full, background: S.prefs.bgPlay !== false, side: document.body.classList.contains('side'), aspect: S.prefs.aspect, sound: S.prefs.sound, rewind: S.prefs.rewind == null ? 30 : S.prefs.rewind}); }
+  try{ await NP.open({items, index, live, startPosition: Math.floor((o.start||0)*1000), rect: dockRect(), full: !!o.full, background: S.prefs.bgPlay !== false, side: document.body.classList.contains('side'), aspect: S.prefs.aspect, sound: S.prefs.sound, rewind: S.prefs.rewind == null ? 30 : S.prefs.rewind, matchRate: S.prefs.matchRate !== false, stats: !!S.prefs.stats}); }
   catch(e){ toast('Playback problem: '+(e.message || e), 5000); closePlayer(); }
 }
 if(NP){
@@ -1308,7 +1313,7 @@ if(NP){
     const keep = NP; P = null; document.body.classList.remove('side', 'shrunk'); setDock(false);
     if(S.view === 'live' && $('#chList')) drawChannels();
   });
-  NP.addListener('prefs', d => { if(d.aspect) S.prefs.aspect = d.aspect; if(d.sound) S.prefs.sound = d.sound; savePrefs(); });
+  NP.addListener('prefs', d => { if(d.aspect) S.prefs.aspect = d.aspect; if(d.sound) S.prefs.sound = d.sound; if('stats' in d) S.prefs.stats = !!d.stats; savePrefs(); });
   NP.addListener('zap', d => {
     const s = liveList[d.index]; if(!P || !s) return;
     Object.assign(P, {idx: d.index, title: s.name, sub: '', stream: s, favId: s.stream_id});

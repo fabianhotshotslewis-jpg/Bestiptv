@@ -1,6 +1,11 @@
 package com.fabianlewis.islandview;
 
 import android.app.Activity;
+import android.app.ActivityManager;
+import android.view.Display;
+import android.view.WindowManager;
+import androidx.media3.exoplayer.analytics.AnalyticsListener;
+import androidx.media3.exoplayer.video.VideoFrameMetadataListener;
 import java.io.File;
 import android.app.AlertDialog;
 import android.media.audiofx.BassBoost;
@@ -79,6 +84,18 @@ import org.json.JSONObject;
 public class NativePlayerPlugin extends Plugin {
     static NativePlayerPlugin instance;
     private boolean background = true, serviceOn;
+    // smooth picture on TVs: match the TV's refresh rate to the channel, and an optional info overlay
+    private boolean matchRate = true, showStats = false, fpsPosted = false;
+    private volatile long fpsLastUs = -1;
+    private volatile int fpsCount = 0;
+    private final long[] fpsDeltas = new long[60];
+    private float measuredFps = 0;
+    private int dropped = 0;
+    private String decoderName = "";
+    private TextView stats;
+    private final Runnable statsTick = new Runnable() {
+        @Override public void run() { updateStats(); if (showStats) handler.postDelayed(this, 1000); }
+    };
     private long pipExitAt = 0;
     private String nowTitle = "IslandView";
 
@@ -144,6 +161,8 @@ public class NativePlayerPlugin extends Plugin {
         final boolean bg = call.getBoolean("background", true);
         final String snd = call.getString("sound", sound);
         final int rw = call.getInt("rewind", 30);
+        final boolean mr = call.getBoolean("matchRate", true);
+        final boolean st2 = call.getBoolean("stats", false);
         getActivity().runOnUiThread(() -> {
             try {
                 ensureView();
@@ -155,6 +174,8 @@ public class NativePlayerPlugin extends Plugin {
                 sound = snd;
                 background = bg;
                 rewindMin = rw;
+                matchRate = mr;
+                setStats(st2);
                 askNotificationPermission();
                 applyAspect();
                 applySound();
@@ -190,6 +211,7 @@ public class NativePlayerPlugin extends Plugin {
             side = on;
             if (on) {
                 full = false;
+                getBridge().getWebView().setVisibility(View.VISIBLE);
                 view.setFullscreenButtonState(false);
                 updateBar(false);
                 getBridge().getWebView().requestFocus();
@@ -381,6 +403,15 @@ public class NativePlayerPlugin extends Plugin {
         FrameLayout.LayoutParams barLp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
         barLp.setMargins(dp(8), dp(8), dp(8), dp(8));
         box.addView(bar, barLp);
+        stats = new TextView(a);
+        stats.setTextColor(Color.WHITE);
+        stats.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        stats.setBackgroundColor(0xCC000000);
+        stats.setPadding(dp(10), dp(6), dp(10), dp(6));
+        stats.setVisibility(View.GONE);
+        FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.START);
+        slp.setMargins(dp(12), dp(12), dp(12), dp(90));
+        box.addView(stats, slp);
         view.setControllerVisibilityListener((PlayerView.ControllerVisibilityListener) vis -> updateBar(vis == View.VISIBLE));
 
         banner = new TextView(a);
@@ -399,9 +430,13 @@ public class NativePlayerPlugin extends Plugin {
                 .setReadTimeoutMs(20000)
                 .setUserAgent("IslandView/1.0 (Linux; Android)");
         // Large buffer measured in time, not size, so high-bitrate channels don't run it dry
-        DefaultLoadControl load = new DefaultLoadControl.Builder()
-                .setBufferDurationsMs(30000, 90000, 5000, 10000)
-                .setTargetBufferBytes(96 * 1024 * 1024)
+        ActivityManager am = (ActivityManager) a.getSystemService(Context.ACTIVITY_SERVICE);
+        ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
+        if (am != null) am.getMemoryInfo(mi);
+        boolean light = (am != null && am.isLowRamDevice()) || (mi.totalMem > 0 && mi.totalMem < 2_600_000_000L);
+        DefaultLoadControl load = new DefaultLoadControl.Builder()   // TV sticks have little memory: smaller buffer there
+                .setBufferDurationsMs(light ? 20000 : 30000, light ? 40000 : 90000, 5000, 10000)
+                .setTargetBufferBytes((light ? 32 : 96) * 1024 * 1024)
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .build();
         // IPTV streams often have imperfect keyframes/timestamps; be forgiving instead of dropping picture or sound
@@ -418,6 +453,7 @@ public class NativePlayerPlugin extends Plugin {
                 .setExtractorFactory(new DefaultHlsExtractorFactory(tsFlags, true))
                 .setAllowChunklessPreparation(true);
         DefaultRenderersFactory renderers = new DefaultRenderersFactory(a).setEnableDecoderFallback(true);
+        renderers.forceEnableMediaCodecAsynchronousQueueing();   // steadier frame delivery on older TV boxes
         player = new ExoPlayer.Builder(a, renderers)
                 .setLoadControl(load)
                 .setSeekBackIncrementMs(10000)
@@ -425,6 +461,11 @@ public class NativePlayerPlugin extends Plugin {
                 .build();
         player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().setMinVideoSize(0, 700).build());
         player.setWakeMode(C.WAKE_MODE_NETWORK);   // keep the connection alive when the screen is off
+        player.setVideoFrameMetadataListener(frameWatcher);
+        player.addAnalyticsListener(new AnalyticsListener() {
+            @Override public void onDroppedVideoFrames(EventTime t, int n, long ms) { dropped += n; }
+            @Override public void onVideoDecoderInitialized(EventTime t, String name, long a1, long a2) { decoderName = name; }
+        });
         view.setPlayer(player);
         player.addListener(new Player.Listener() {
             @Override public void onPlayerError(PlaybackException e) {
@@ -522,10 +563,12 @@ public class NativePlayerPlugin extends Plugin {
             ic.hide(WindowInsetsCompat.Type.systemBars());
             ic.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
             if (!isTv()) a.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+            getBridge().getWebView().setVisibility(View.INVISIBLE);   // nothing drawn behind the picture = smoother on TV boxes
             view.requestFocus();
         } else {
             ic.show(WindowInsetsCompat.Type.systemBars());
             if (!isTv()) a.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+            getBridge().getWebView().setVisibility(View.VISIBLE);
             getBridge().getWebView().requestFocus();
         }
         view.setFullscreenButtonState(f);
@@ -553,6 +596,7 @@ public class NativePlayerPlugin extends Plugin {
         if (player != null) player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().clearOverridesOfType(C.TRACK_TYPE_VIDEO).build());
         triedAlt = false;
         retries = 0;
+        fpsCount = 0; fpsLastUs = -1; fpsPosted = false; measuredFps = 0; dropped = 0;
         prepare(it.optString("url"), startMs);
         String sub = it.optString("sub", "");
         nowTitle = it.optString("title", "IslandView");
@@ -729,6 +773,8 @@ public class NativePlayerPlugin extends Plugin {
         stopRec();
         if (box == null) return;
         if (full || side) setFull(false);
+        getBridge().getWebView().setVisibility(View.VISIBLE);
+        resetDisplayMode();
         releaseFx();
         if (player != null) { player.release(); player = null; }
         updateAutoPip();
@@ -738,6 +784,92 @@ public class NativePlayerPlugin extends Plugin {
         view = null;
         banner = null;
         bar = null;
+        stats = null;
+    }
+
+    // ---------------- smooth picture: frame rate matching + playback info ----------------
+
+    /** Works out the channel's frame rate from the first frames, then (on a TV) switches the TV to a matching refresh rate. */
+    private final VideoFrameMetadataListener frameWatcher = (presentationTimeUs, releaseTimeNs, format, mediaFormat) -> {
+        if (fpsPosted) return;
+        if (format != null && format.frameRate > 0) { postFps(format.frameRate); return; }
+        if (fpsLastUs >= 0) {
+            long d = presentationTimeUs - fpsLastUs;
+            if (d > 0 && d < 200000 && fpsCount < fpsDeltas.length) fpsDeltas[fpsCount++] = d;
+        }
+        fpsLastUs = presentationTimeUs;
+        if (fpsCount >= fpsDeltas.length) {
+            long[] c = fpsDeltas.clone();
+            java.util.Arrays.sort(c);
+            postFps(1e6f / c[c.length / 2]);
+        }
+    };
+
+    private void postFps(float raw) {
+        fpsPosted = true;
+        float[] common = {23.976f, 24f, 25f, 29.97f, 30f, 50f, 59.94f, 60f};
+        float best = raw;
+        for (float c : common) if (Math.abs(c - raw) / c < 0.03f && Math.abs(c - raw) < Math.abs(best - raw) + 0.0001f) best = c;
+        final float fps = best;
+        handler.post(() -> {
+            measuredFps = fps;
+            if (matchRate && isTv()) matchDisplay(fps);
+        });
+    }
+
+    private void matchDisplay(float fps) {
+        if (Build.VERSION.SDK_INT < 23 || fps <= 0 || getActivity() == null) return;
+        try {
+            Display d = getActivity().getWindowManager().getDefaultDisplay();
+            Display.Mode cur = d.getMode(), pick = null;
+            float pickErr = 1f;
+            for (Display.Mode m : d.getSupportedModes()) {
+                if (m.getPhysicalWidth() != cur.getPhysicalWidth() || m.getPhysicalHeight() != cur.getPhysicalHeight()) continue;
+                float r = m.getRefreshRate();
+                if (r > 61f) continue;
+                float ratio = r / fps;
+                int k = Math.round(ratio);
+                if (k < 1) continue;
+                float err = Math.abs(ratio - k) / k;
+                if (err < 0.004f && (pick == null || err < pickErr - 0.0005f || (Math.abs(err - pickErr) <= 0.0005f && r > pick.getRefreshRate()))) { pick = m; pickErr = err; }
+            }
+            if (pick == null || pick.getModeId() == cur.getModeId()) return;
+            WindowManager.LayoutParams lp = getActivity().getWindow().getAttributes();
+            lp.preferredDisplayModeId = pick.getModeId();
+            getActivity().getWindow().setAttributes(lp);
+            showBanner("TV set to " + Math.round(pick.getRefreshRate()) + " Hz to match this channel", 2500);
+        } catch (Exception ignored) { }
+    }
+
+    private void resetDisplayMode() {
+        try {
+            WindowManager.LayoutParams lp = getActivity().getWindow().getAttributes();
+            if (lp.preferredDisplayModeId != 0) { lp.preferredDisplayModeId = 0; getActivity().getWindow().setAttributes(lp); }
+        } catch (Exception ignored) { }
+    }
+
+    private void setStats(boolean on) {
+        showStats = on;
+        handler.removeCallbacks(statsTick);
+        if (stats != null) stats.setVisibility(on ? View.VISIBLE : View.GONE);
+        if (on) handler.post(statsTick);
+    }
+
+    private void updateStats() {
+        if (stats == null || player == null || !showStats) return;
+        StringBuilder b = new StringBuilder();
+        Format vf = player.getVideoFormat();
+        if (vf != null) b.append(vf.width).append("×").append(vf.height);
+        if (measuredFps > 0) b.append("  ").append(Math.round(measuredFps * 100) / 100.0).append(" fps");
+        if (vf != null && vf.bitrate > 0) b.append("  ").append(Math.round(vf.bitrate / 1e5) / 10.0).append(" Mbps");
+        b.append("\nDropped frames: ").append(dropped);
+        b.append("\nBuffer: ").append(player.getTotalBufferedDuration() / 1000).append(" s");
+        b.append("\nSource: ").append(shifting ? "rewind recording on this device" : "direct from provider");
+        try {
+            if (Build.VERSION.SDK_INT >= 23) b.append("\nScreen: ").append(Math.round(getActivity().getWindowManager().getDefaultDisplay().getMode().getRefreshRate() * 100) / 100.0).append(" Hz");
+        } catch (Exception ignored) { }
+        if (!decoderName.isEmpty()) b.append("\nDecoder: ").append(decoderName);
+        stats.setText(b.toString());
     }
 
     // ---------------- aspect, quality, sound ----------------
@@ -843,8 +975,9 @@ public class NativePlayerPlugin extends Plugin {
     }
 
     private void showOptions() {
-        String[] opts = live ? (shifting ? new String[]{"Back to live", "Channels", "Aspect ratio", "Picture quality", "Sound", "Pop out"} : new String[]{"Channels", "Aspect ratio", "Picture quality", "Sound", "Pop out"})
-                : new String[]{"Aspect ratio", "Picture quality", "Sound", "Pop out"};
+        String info = showStats ? "Hide playback info" : "Show playback info";
+        String[] opts = live ? (shifting ? new String[]{"Back to live", "Channels", "Aspect ratio", "Picture quality", "Sound", "Pop out", info} : new String[]{"Channels", "Aspect ratio", "Picture quality", "Sound", "Pop out", info})
+                : new String[]{"Aspect ratio", "Picture quality", "Sound", "Pop out", info};
         new AlertDialog.Builder(getActivity()).setTitle("Options").setItems(opts, (d, w) -> {
             String o = opts[w];
             if (o.equals("Back to live")) goLive();
@@ -852,6 +985,7 @@ public class NativePlayerPlugin extends Plugin {
             else if (o.startsWith("Aspect")) aspectDialog();
             else if (o.startsWith("Picture")) qualityDialog();
             else if (o.equals("Sound")) soundDialog();
+            else if (o.endsWith("playback info")) { setStats(!showStats); JSObject p = new JSObject(); p.put("stats", showStats); notifyListeners("prefs", p); }
             else enterPip(true);
         }).show();
     }
