@@ -2,6 +2,10 @@ package com.fabianlewis.islandview;
 
 import android.app.Activity;
 import android.app.ActivityManager;
+import androidx.media3.common.audio.AudioProcessor;
+import androidx.media3.exoplayer.audio.AudioCapabilities;
+import androidx.media3.exoplayer.audio.AudioSink;
+import androidx.media3.exoplayer.audio.DefaultAudioSink;
 import android.view.Display;
 import android.view.WindowManager;
 import androidx.media3.exoplayer.analytics.AnalyticsListener;
@@ -86,6 +90,10 @@ public class NativePlayerPlugin extends Plugin {
     private boolean background = true, serviceOn;
     // smooth picture on TVs: match the TV's refresh rate to the channel, and an optional info overlay
     private boolean matchRate = true, showStats = false, fpsPosted = false;
+    // lip sync: manual sound offset, and decode surround here instead of passing it to a soundbar
+    private final SyncOffsetProcessor syncProc = new SyncOffsetProcessor();
+    private int audioSync = 0;
+    private boolean passthrough = false;
     private volatile long fpsLastUs = -1;
     private volatile int fpsCount = 0;
     private final long[] fpsDeltas = new long[60];
@@ -163,6 +171,8 @@ public class NativePlayerPlugin extends Plugin {
         final int rw = call.getInt("rewind", 30);
         final boolean mr = call.getBoolean("matchRate", true);
         final boolean st2 = call.getBoolean("stats", false);
+        final int sync = call.getInt("audioSync", 0);
+        final boolean pt = call.getBoolean("passthrough", false);
         getActivity().runOnUiThread(() -> {
             try {
                 ensureView();
@@ -176,6 +186,8 @@ public class NativePlayerPlugin extends Plugin {
                 rewindMin = rw;
                 matchRate = mr;
                 setStats(st2);
+                audioSync = sync;
+                syncProc.setOffsetMs(sync);
                 askNotificationPermission();
                 applyAspect();
                 applySound();
@@ -380,6 +392,7 @@ public class NativePlayerPlugin extends Plugin {
 
     private void ensureView() {
         if (box != null) return;
+        passthroughFromCall();
         Activity a = getActivity();
         box = new FrameLayout(a);
         box.setBackgroundColor(Color.BLACK);
@@ -452,7 +465,18 @@ public class NativePlayerPlugin extends Plugin {
         localFactory = new HlsMediaSource.Factory(new DefaultDataSource.Factory(a, http))
                 .setExtractorFactory(new DefaultHlsExtractorFactory(tsFlags, true))
                 .setAllowChunklessPreparation(true);
-        DefaultRenderersFactory renderers = new DefaultRenderersFactory(a).setEnableDecoderFallback(true);
+        final boolean pt = passthrough;
+        DefaultRenderersFactory renderers = new DefaultRenderersFactory(a) {
+            @Override
+            protected AudioSink buildAudioSink(Context c, boolean floatOut, boolean playbackParams) {
+                DefaultAudioSink.Builder b = pt ? new DefaultAudioSink.Builder(c) : new DefaultAudioSink.Builder()
+                        .setAudioCapabilities(AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES);   // decode surround here: steadier lip sync
+                return b.setAudioProcessors(new AudioProcessor[]{syncProc})
+                        .setEnableFloatOutput(false)
+                        .setEnableAudioTrackPlaybackParams(playbackParams)
+                        .build();
+            }
+        }.setEnableDecoderFallback(true);
         renderers.forceEnableMediaCodecAsynchronousQueueing();   // steadier frame delivery on older TV boxes
         player = new ExoPlayer.Builder(a, renderers)
                 .setLoadControl(load)
@@ -787,6 +811,50 @@ public class NativePlayerPlugin extends Plugin {
         stats = null;
     }
 
+    // ---------------- lip sync ----------------
+
+    private void passthroughFromCall() {
+        passthrough = getContext().getSharedPreferences("iv", 0).getBoolean("passthrough", false);
+    }
+
+    private static String syncLabel(int ms) {
+        if (ms == 0) return "in sync";
+        return Math.abs(ms) + " ms " + (ms > 0 ? "later" : "earlier");
+    }
+
+    @PluginMethod
+    public void setAudioSync(PluginCall call) {
+        final int ms = call.getInt("ms", 0);
+        getActivity().runOnUiThread(() -> { audioSync = ms; syncProc.setOffsetMs(ms); call.resolve(); });
+    }
+
+    @PluginMethod
+    public void setPassthrough(PluginCall call) {
+        boolean on = call.getBoolean("on", false);
+        getContext().getSharedPreferences("iv", 0).edit().putBoolean("passthrough", on).apply();
+        call.resolve();
+    }
+
+    /** Pick how much earlier or later the sound should be, in 50 ms steps. */
+    private void syncDialog() {
+        final int[] steps = new int[41];
+        String[] labels = new String[41];
+        int cur = 20;
+        for (int i = 0; i < 41; i++) {
+            steps[i] = (i - 20) * 50;
+            labels[i] = steps[i] == 0 ? "In sync (0)" : (steps[i] < 0 ? "Sound " + (-steps[i]) + " ms earlier" : "Sound " + steps[i] + " ms later");
+            if (steps[i] == audioSync) cur = i;
+        }
+        new AlertDialog.Builder(getActivity()).setTitle("Audio sync — if lips move before you hear the words, pick 'later'")
+                .setSingleChoiceItems(labels, cur, (d, w) -> {
+                    audioSync = steps[w];
+                    syncProc.setOffsetMs(audioSync);
+                    showBanner("Audio sync: " + syncLabel(audioSync), 2000);
+                    JSObject o = new JSObject(); o.put("audioSync", audioSync); notifyListeners("prefs", o);
+                    d.dismiss();
+                }).show();
+    }
+
     // ---------------- smooth picture: frame rate matching + playback info ----------------
 
     /** Works out the channel's frame rate from the first frames, then (on a TV) switches the TV to a matching refresh rate. */
@@ -869,6 +937,8 @@ public class NativePlayerPlugin extends Plugin {
             if (Build.VERSION.SDK_INT >= 23) b.append("\nScreen: ").append(Math.round(getActivity().getWindowManager().getDefaultDisplay().getMode().getRefreshRate() * 100) / 100.0).append(" Hz");
         } catch (Exception ignored) { }
         if (!decoderName.isEmpty()) b.append("\nDecoder: ").append(decoderName);
+        Format af = player.getAudioFormat();
+        if (af != null) b.append("\nAudio: ").append(af.sampleMimeType == null ? "?" : af.sampleMimeType.replace("audio/", "")).append(passthrough ? " (to soundbar)" : " (decoded here)").append(", sync ").append(syncLabel(audioSync));
         stats.setText(b.toString());
     }
 
@@ -976,8 +1046,9 @@ public class NativePlayerPlugin extends Plugin {
 
     private void showOptions() {
         String info = showStats ? "Hide playback info" : "Show playback info";
-        String[] opts = live ? (shifting ? new String[]{"Back to live", "Channels", "Aspect ratio", "Picture quality", "Sound", "Pop out", info} : new String[]{"Channels", "Aspect ratio", "Picture quality", "Sound", "Pop out", info})
-                : new String[]{"Aspect ratio", "Picture quality", "Sound", "Pop out", info};
+        String syncOpt = "Audio sync (" + syncLabel(audioSync) + ")";
+        String[] opts = live ? (shifting ? new String[]{"Back to live", "Channels", syncOpt, "Aspect ratio", "Picture quality", "Sound", "Pop out", info} : new String[]{"Channels", syncOpt, "Aspect ratio", "Picture quality", "Sound", "Pop out", info})
+                : new String[]{syncOpt, "Aspect ratio", "Picture quality", "Sound", "Pop out", info};
         new AlertDialog.Builder(getActivity()).setTitle("Options").setItems(opts, (d, w) -> {
             String o = opts[w];
             if (o.equals("Back to live")) goLive();
@@ -985,6 +1056,7 @@ public class NativePlayerPlugin extends Plugin {
             else if (o.startsWith("Aspect")) aspectDialog();
             else if (o.startsWith("Picture")) qualityDialog();
             else if (o.equals("Sound")) soundDialog();
+            else if (o.startsWith("Audio sync")) syncDialog();
             else if (o.endsWith("playback info")) { setStats(!showStats); JSObject p = new JSObject(); p.put("stats", showStats); notifyListeners("prefs", p); }
             else enterPip(true);
         }).show();
