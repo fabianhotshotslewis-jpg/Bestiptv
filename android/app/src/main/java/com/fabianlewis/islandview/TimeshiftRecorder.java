@@ -123,7 +123,8 @@ class TimeshiftRecorder {
                 closeSeg(true);
                 pendingDisc = readySent;
                 pmtPid = -1; videoPid = -1; audioPid = -1; patPkt = null; pmtPkt = null;
-                try { Thread.sleep(Math.min(8000, 1200L * fails)); } catch (InterruptedException ie) { break; }
+                // provider closed a working connection (normal): reconnect at once; real failures back off
+                if (fails > 1) try { Thread.sleep(Math.min(5000, 1000L * (fails - 1))); } catch (InterruptedException ie) { break; }
             } finally {
                 if (c != null) try { c.disconnect(); } catch (Exception ignored) { }
             }

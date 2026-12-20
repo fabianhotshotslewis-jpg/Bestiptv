@@ -90,6 +90,8 @@ public class NativePlayerPlugin extends Plugin {
     private boolean background = true, serviceOn;
     // smooth picture on TVs: match the TV's refresh rate to the channel, and an optional info overlay
     private boolean matchRate = true, showStats = false, fpsPosted = false;
+    private boolean playedOnce = false;   // this channel has played at least once
+    private int reconnects = 0;
     // lip sync: manual sound offset, and decode surround here instead of passing it to a soundbar
     private final SyncOffsetProcessor syncProc = new SyncOffsetProcessor();
     private int audioSync = 0;
@@ -509,9 +511,15 @@ public class NativePlayerPlugin extends Plugin {
                     if (src != null) { noRewind.add(src); prepareDirect(src, 0); }
                     return;
                 }
-                if (retries < 3 && e.errorCode >= 2000 && e.errorCode < 3000) {   // dropped connection: reconnect
+                boolean network = e.errorCode >= 2000 && e.errorCode < 3000;
+                // live TV: a channel that was playing keeps reconnecting (like other IPTV apps), with short pauses
+                // so the provider has time to free the old connection
+                if (url != null && ((live && playedOnce && retries < 30) || (network && retries < 3))) {
                     retries++;
-                    handler.postDelayed(() -> { if (player != null && url != null) prepare(url, 0); }, 1500);
+                    reconnects++;
+                    if (retries >= 2) showBanner("Reconnecting…", 2500);
+                    player.stop();
+                    handler.postDelayed(() -> { if (player != null && url.equals(currentUrl())) prepareDirect(url, 0); }, Math.min(5000, 1000L * retries));
                     return;
                 }
                 if (!triedAlt && url != null && (url.endsWith(".m3u8") || url.endsWith(".ts"))) {   // try the other stream type once
@@ -532,7 +540,12 @@ public class NativePlayerPlugin extends Plugin {
                 if (playing) startService();
             }
             @Override public void onPlaybackStateChanged(int s) {
-                if (s == Player.STATE_READY) retries = 0;
+                if (s == Player.STATE_READY) { retries = 0; playedOnce = true; }
+                if (s == Player.STATE_ENDED && live && !shifting) {   // provider closed the live connection: carry straight on
+                    String u = currentUrl();
+                    if (u != null) { reconnects++; prepareDirect(u, 0); }
+                    return;
+                }
                 handler.removeCallbacks(stuck);
                 if (s == Player.STATE_BUFFERING && live) handler.postDelayed(stuck, 20000);
                 if (s == Player.STATE_ENDED && !live) {
@@ -620,7 +633,7 @@ public class NativePlayerPlugin extends Plugin {
         if (player != null) player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().clearOverridesOfType(C.TRACK_TYPE_VIDEO).build());
         triedAlt = false;
         retries = 0;
-        fpsCount = 0; fpsLastUs = -1; fpsPosted = false; measuredFps = 0; dropped = 0;
+        fpsCount = 0; fpsLastUs = -1; fpsPosted = false; measuredFps = 0; dropped = 0; playedOnce = false; reconnects = 0;
         prepare(it.optString("url"), startMs);
         String sub = it.optString("sub", "");
         nowTitle = it.optString("title", "IslandView");
@@ -931,7 +944,7 @@ public class NativePlayerPlugin extends Plugin {
         if (measuredFps > 0) b.append("  ").append(Math.round(measuredFps * 100) / 100.0).append(" fps");
         if (vf != null && vf.bitrate > 0) b.append("  ").append(Math.round(vf.bitrate / 1e5) / 10.0).append(" Mbps");
         b.append("\nDropped frames: ").append(dropped);
-        b.append("\nBuffer: ").append(player.getTotalBufferedDuration() / 1000).append(" s");
+        b.append("\nBuffer: ").append(player.getTotalBufferedDuration() / 1000).append(" s").append("   Reconnects: ").append(reconnects);
         b.append("\nSource: ").append(shifting ? "rewind recording on this device" : "direct from provider");
         try {
             if (Build.VERSION.SDK_INT >= 23) b.append("\nScreen: ").append(Math.round(getActivity().getWindowManager().getDefaultDisplay().getMode().getRefreshRate() * 100) / 100.0).append(" Hz");
