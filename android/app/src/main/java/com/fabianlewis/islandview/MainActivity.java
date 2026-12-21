@@ -12,6 +12,7 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(NativePlayerPlugin.class);
         registerPlugin(AppUpdaterPlugin.class);
+        registerPlugin(FastFetchPlugin.class);
         super.onCreate(savedInstanceState);
     }
 

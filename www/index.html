@@ -571,21 +571,67 @@ function img(src, cls){ return src ? `<img class="${cls||''}" loading="lazy" src
 
 /* ================= Xtream API ================= */
 function base(){ return S.cfg.server.replace(/\/+$/, ''); }
-async function api(action, extra){
+function apiUrl(action, extra){
   const c = S.cfg;
   let url = `${base()}/player_api.php?username=${encodeURIComponent(c.user)}&password=${encodeURIComponent(c.pass)}`;
   if(action) url += '&action='+action;
   if(extra) for(const k in extra) url += `&${k}=${encodeURIComponent(extra[k])}`;
+  return url;
+}
+async function api(action, extra){
+  const url = apiUrl(action, extra);
   const r = await fetch(url);
   if(!r.ok) throw new Error('Server replied '+r.status);
   const txt = await r.text();
   try{ return JSON.parse(txt); }catch(e){ throw new Error('Server did not return valid data'); }
 }
+/* ---- channel / movie / series lists ----
+   Android: downloaded straight to a file and kept on the device, so the app opens instantly with the
+   saved lists and refreshes them quietly in the background when they're a few hours old. */
+const FF = IS_NATIVE && CAP.Plugins ? CAP.Plugins.FastFetch : null;
+const LIST_FRESH = 4 * 3600e3, LIST_MAX = 7 * 24 * 3600e3;
+function loadErr(what, e){
+  return `<div class="empty">Couldn't load ${what || 'this page'} from your provider.<br><small>${esc(e && e.message || '')}</small><br><br><button class="btn f" onclick="render()">↻ Try again</button></div>`;
+}
+const asList = d => Array.isArray(d) ? d : Object.values(d || {});
+function listName(action){ let h = 0; const k = S.cfg.server + '|' + S.cfg.user; for(let i = 0; i < k.length; i++) h = (h * 31 + k.charCodeAt(i)) | 0; return 'a' + (h >>> 0) + '_' + action + '.json'; }
+async function readListFile(path){
+  const r = await fetch(CAP.convertFileSrc('file://' + path));
+  return JSON.parse(await r.text());
+}
+const loading = {};
 async function load(key, action){
   if(S.data[key]) return S.data[key];
-  const d = await api(action);
-  S.data[key] = Array.isArray(d) ? d : Object.values(d || {});
-  return S.data[key];
+  if(loading[key]) return loading[key];
+  loading[key] = (async () => {
+    try{
+      if(FF){
+        const name = listName(action);
+        const c = await FF.cached({name}).catch(() => ({}));
+        if(c && c.path && c.ageMs < LIST_MAX){
+          try{
+            S.data[key] = asList(await readListFile(c.path));
+            if(c.ageMs > LIST_FRESH) refreshList(key, action, name);   // use the saved copy now, update it quietly
+            return S.data[key];
+          }catch(e){}
+        }
+        const r = await FF.toFile({url: apiUrl(action), name});
+        S.data[key] = asList(await readListFile(r.path));
+        return S.data[key];
+      }
+      // Windows / browser: a couple of tries before giving up
+      let err;
+      for(let i = 0; i < 3; i++){
+        try{ S.data[key] = asList(await api(action)); return S.data[key]; }
+        catch(e){ err = e; await new Promise(r => setTimeout(r, 1200 * (i + 1))); }
+      }
+      throw err;
+    } finally { delete loading[key]; }
+  })();
+  return loading[key];
+}
+function refreshList(key, action, name){
+  FF.toFile({url: apiUrl(action), name}).then(r => readListFile(r.path)).then(d => { S.data[key] = asList(d); }).catch(() => {});
 }
 const U = () => `${encodeURIComponent(S.cfg.user)}/${encodeURIComponent(S.cfg.pass)}`;
 const liveUrl = (id, fmt) => `${base()}/live/${U()}/${id}.${fmt || S.prefs.format}`;
@@ -872,7 +918,7 @@ async function renderHome(){
     const newS = ser.slice().sort((a,b) => (+b.last_modified || 0) - (+a.last_modified || 0)).slice(0, 24);
     if(newS.length) $('#hNewS').innerHTML = `<div class="rowT">New episodes</div><div class="strip">${newS.map(seriesCard).join('')}</div>`;
     $('#hNewS').querySelectorAll('.card').forEach(b => b.onclick = () => { go('series'); setTimeout(() => push(() => seriesDetail(sById.get(b.dataset.id))), 50); });
-  }catch(e){ C.innerHTML = `<div class="empty">Couldn't load: ${esc(e.message)}</div>`; }
+  }catch(e){ C.innerHTML = loadErr('', e); focusFirst(C); }
 }
 
 /* ================= SEARCH (everything) ================= */
@@ -910,7 +956,7 @@ async function renderLive(){
     await renderCats('live', drawChannels);
     C.innerHTML = `<div id="liveSplit"><div id="chList"></div><div id="chInfo"><div class="pick">${svgI('live')}Select a channel</div></div></div>`;
     drawChannels();
-  }catch(e){ C.innerHTML = `<div class="empty">Couldn't load channels: ${esc(e.message)}</div>`; }
+  }catch(e){ C.innerHTML = loadErr('channels', e); focusFirst(C); }
 }
 const CHUNK = 120;
 function chRow(s, i){ return `
@@ -1015,7 +1061,7 @@ async function renderGuide(){
     await load('live_streams', 'get_live_streams');
     await renderCats('live', drawGuide);
     drawGuide();
-  }catch(e){ C.innerHTML = `<div class="empty">Couldn't load guide: ${esc(e.message)}</div>`; }
+  }catch(e){ C.innerHTML = loadErr('guide', e); focusFirst(C); }
 }
 async function drawGuide(){
   const C = $('#content');
@@ -1050,7 +1096,7 @@ async function renderVod(){
     await load('vod_streams', 'get_vod_streams');
     await renderCats('vod', () => { S.stack = []; drawVod(); });
     drawVod();
-  }catch(e){ C.innerHTML = `<div class="empty">Couldn't load movies: ${esc(e.message)}</div>`; }
+  }catch(e){ C.innerHTML = loadErr('movies', e); focusFirst(C); }
 }
 function progressBar(key){ const r = S.resume[key]; return r && r.dur ? `<div class="bar"><i style="width:${Math.min(100, r.pos/r.dur*100)}%"></i></div>` : ''; }
 function drawVod(){
@@ -1113,7 +1159,7 @@ async function renderSeries(){
     await load('series_list', 'get_series');
     await renderCats('series', () => { S.stack = []; drawSeries(); });
     drawSeries();
-  }catch(e){ C.innerHTML = `<div class="empty">Couldn't load series: ${esc(e.message)}</div>`; }
+  }catch(e){ C.innerHTML = loadErr('series', e); focusFirst(C); }
 }
 function drawSeries(){
   const C = $('#content'), items = filterItems('series', S.data.series_list, 'series_id');
@@ -1251,7 +1297,7 @@ async function renderSettings(){
     <p>Arrows move around. OK/Enter selects. Videos start in half screen so you can keep browsing; on wide screens it shrinks while you scroll and grows back when you stop. In full screen, Left or ☰ Channels opens the channel list beside the picture. ⧉ Pop out keeps the picture floating over other apps. ⛶ Full screen enlarges the picture; Back returns to half screen, and ✕ Close stops it. Back/Esc goes back. While watching live TV: Up/Down changes channel; on Android, press OK to bring up the bar, then use ⟲ and ⟳ to rewind or skip forward. While watching a movie: Left/Right skips 10 seconds, OK pauses.</p></details></div>`;
   if($('#sExit')) $('#sExit').onclick = confirmExit;
   $('#sOut').onclick = () => { store.set('cfg', null); S.cfg = null; S.data = {}; showLogin(); };
-  $('#sRefresh').onclick = () => { S.data = {}; S.epg = {}; toast('Lists will reload'); go('live'); };
+  $('#sRefresh').onclick = async () => { if(FF) await FF.clear().catch(() => {}); S.data = {}; S.epg = {}; toast('Downloading fresh lists…'); go('live'); };
   C.querySelectorAll('[data-fmt]').forEach(b => b.onclick = () => { S.prefs.format = b.dataset.fmt; S.prefs.fmtSet = true; savePrefs(); renderSettings(); });
  $('#sUpd').onclick = () => checkUpdate(true);
  C.querySelectorAll('.theme').forEach(b => b.onclick = () => { S.prefs.theme = b.dataset.theme; savePrefs(); applyTheme(); renderSettings(); });
