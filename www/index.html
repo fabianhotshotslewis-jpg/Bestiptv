@@ -696,29 +696,47 @@ async function renderLive(){
     drawChannels();
   }catch(e){ C.innerHTML = `<div class="empty">Couldn't load channels: ${esc(e.message)}</div>`; }
 }
-function drawChannels(){
-  const L = $('#chList'); if(!L) return;
-  liveList = filterItems('live', S.data.live_streams, 'stream_id');
-  if(!liveList.length){ L.innerHTML = catBtn() + '<div class="empty">No channels here.</div>'; return; }
-  const max = 400, shown = liveList.slice(0, max);
-  L.innerHTML = catBtn() + shown.map((s, i) => `
+const CHUNK = 120;
+function chRow(s, i){ return `
     <button class="ch f" data-i="${i}">
       <span class="num">${esc(s.num || i+1)}</span>${img(s.stream_icon)}
       <span class="meta"><div class="nm">${esc(s.name)}${+s.tv_archive ? '<span class="badge">CATCH-UP</span>' : ''}${S.fav.live.includes(String(s.stream_id)) ? ' <span class="star">★</span>' : ''}</div>
       <div class="now" id="now${s.stream_id}"></div></span>
       <span class="chi" data-info="${i}">Guide</span>
-    </button>`).join('') + (liveList.length > max ? `<div class="empty">Showing ${max} of ${liveList.length}. Use search to find more.</div>` : '');
-  L.querySelectorAll('.ch').forEach(b => {
-    const s = liveList[+b.dataset.i];
-    b.onclick = ev => { if(ev.target.dataset.info){ ev.stopPropagation(); $('#chInfo').classList.add('open'); showChInfo(s); return; } playLive(+b.dataset.i); };
-    b.onfocus = () => { if(innerWidth <= 760) return; clearTimeout(b._t); b._t = setTimeout(() => showChInfo(s), 350); };
-    b.onmouseenter = b.onfocus;
+    </button>`; }
+function drawChannels(){
+  const L = $('#chList'); if(!L) return;
+  liveList = filterItems('live', S.data.live_streams, 'stream_id');
+  if(!liveList.length){ L.innerHTML = catBtn() + '<div class="empty">No channels here.</div>'; return; }
+  L.innerHTML = catBtn();
+  L.dataset.shown = 0;
+  moreChannels();
+  L.onscroll = () => { if(L.scrollTop + L.clientHeight > L.scrollHeight - 800) moreChannels(); };
+}
+// add the next batch of channel rows (the list grows as you scroll down)
+function moreChannels(){
+  const L = $('#chList'); if(!L) return false;
+  const from = +L.dataset.shown || 0;
+  if(from >= liveList.length) return false;
+  const part = liveList.slice(from, from + CHUNK);
+  L.insertAdjacentHTML('beforeend', part.map((s, k) => chRow(s, from + k)).join(''));
+  L.dataset.shown = from + part.length;
+  L.querySelectorAll('.ch:not([data-w])').forEach(b => {
+    b.dataset.w = 1;
+    const i = +b.dataset.i, s = liveList[i];
+    b.onclick = ev => { if(ev.target.dataset.info){ ev.stopPropagation(); $('#chInfo').classList.add('open'); showChInfo(s); return; } playLive(i); };
+    b.onfocus = () => {
+      if(i > (+L.dataset.shown) - 15) moreChannels();   // remote reached the end of what's loaded
+      if(innerWidth <= 760) return; clearTimeout(b._t); b._t = setTimeout(() => showChInfo(s), 400);
+    };
+    b.onmouseenter = () => { if(innerWidth <= 760) return; clearTimeout(b._t); b._t = setTimeout(() => showChInfo(s), 400); };
   });
-  // fill "now playing" for the first visible channels
-  pool(shown.slice(0, 40), 5, async s => {
+  // "now playing" for the first rows of this batch
+  pool(part.slice(0, 30), 4, async s => {
     const e = await shortEpg(s.stream_id, 2), cur = e.find(p => p.start_timestamp <= nowTs() && p.stop_timestamp > nowTs()) || e[0];
     const el = document.getElementById('now'+s.stream_id); if(el && cur) el.textContent = `${hm(cur.start_timestamp)} ${cur.title}`;
   });
+  return true;
 }
 async function showChInfo(s){
   const I = $('#chInfo'); if(!I) return;
@@ -823,11 +841,23 @@ function drawVod(){
   const cont = Object.entries(S.resume).filter(([k, r]) => k.startsWith('vod:') && r.pos > 30 && r.pos < r.dur*0.95).sort((a,b) => b[1].t - a[1].t).slice(0, 12);
   const byId = new Map(S.data.vod_streams.map(x => [String(x.stream_id), x]));
   const contItems = cont.map(([k]) => byId.get(k.slice(4))).filter(Boolean);
-  const max = 300, list = items.slice(0, max);
   C.innerHTML = catBtn() + (contItems.length && !$('#search').value ? `<h3 style="margin:4px 0 10px">Continue watching</h3><div class="grid" style="margin-bottom:20px">${contItems.map(vodCard).join('')}</div><h3 style="margin:4px 0 10px">Movies</h3>` : '')
-    + (list.length ? `<div class="grid">${list.map(vodCard).join('')}</div>` : '<div class="empty">No movies here.</div>')
-    + (items.length > max ? `<div class="empty">Showing ${max} of ${items.length}. Use search to find more.</div>` : '');
+    + (items.length ? `<div class="grid" id="mainGrid"></div>` : '<div class="empty">No movies here.</div>');
   C.querySelectorAll('.card').forEach(b => b.onclick = () => push(() => movieDetail(byId.get(b.dataset.id))));
+  if(items.length) growGrid(items, vodCard, b => push(() => movieDetail(byId.get(b.dataset.id))));
+}
+// poster grids grow as you scroll instead of stopping at a fixed number
+function growGrid(items, card, open){
+  const G = $('#mainGrid'), C = $('#content'); let shown = 0;
+  const more = () => {
+    if(!$('#mainGrid') || shown >= items.length) return;
+    const part = items.slice(shown, shown + CHUNK);
+    G.insertAdjacentHTML('beforeend', part.map(card).join(''));
+    shown += part.length;
+    G.querySelectorAll('.card:not([data-w])').forEach((b, k) => { b.dataset.w = 1; b.onclick = () => open(b); b.onfocus = () => { if([...G.children].indexOf(b) > shown - 20) more(); }; });
+  };
+  more();
+  C.onscroll = () => { if(C.scrollTop + C.clientHeight > C.scrollHeight - 900) more(); };
 }
 const vodCard = m => `<button class="card f" data-id="${esc(m.stream_id)}">${img(m.stream_icon, 'pos')}<div class="ttl">${S.fav.vod.includes(String(m.stream_id)) ? '<span class="star">★</span> ' : ''}${esc(m.name)}</div>${progressBar('vod:'+m.stream_id)}</button>`;
 async function movieDetail(m){
@@ -869,10 +899,8 @@ async function renderSeries(){
 function drawSeries(){
   const C = $('#content'), items = filterItems('series', S.data.series_list, 'series_id');
   const byId = new Map(S.data.series_list.map(x => [String(x.series_id), x]));
-  const max = 300, list = items.slice(0, max);
-  C.innerHTML = catBtn() + (list.length ? `<div class="grid">${list.map(seriesCard).join('')}</div>` : '<div class="empty">No series here.</div>')
-    + (items.length > max ? `<div class="empty">Showing ${max} of ${items.length}. Use search to find more.</div>` : '');
-  C.querySelectorAll('.card').forEach(b => b.onclick = () => push(() => seriesDetail(byId.get(b.dataset.id))));
+  C.innerHTML = catBtn() + (items.length ? `<div class="grid" id="mainGrid"></div>` : '<div class="empty">No series here.</div>');
+  if(items.length) growGrid(items, seriesCard, b => push(() => seriesDetail(byId.get(b.dataset.id))));
 }
 const seriesCard = s => `<button class="card f" data-id="${esc(s.series_id)}">${img(s.cover, 'pos')}<div class="ttl">${S.fav.series.includes(String(s.series_id)) ? '<span class="star">★</span> ' : ''}${esc(s.name)}</div></button>`;
 async function seriesDetail(s, season){
@@ -1504,7 +1532,20 @@ function visibleFocusables(){
 }
 function focusFirst(scope){ const el = [...(scope||document).querySelectorAll('.f')].find(x => !x.closest('.hide')); if(el && kbMode) el.focus({preventScroll:false}); }
 
+function stepInList(cur, dir){
+  if(dir !== 'ArrowDown' && dir !== 'ArrowUp') return false;
+  const list = cur && cur.parentElement;
+  if(!list || !list.matches('#cats,#chList,#sideList,#drawerNav,#menuL,#hideList,#ciEpg,#dockEpg')) return false;
+  let n = cur;
+  do { n = dir === 'ArrowDown' ? n.nextElementSibling : n.previousElementSibling; } while(n && !(n.classList.contains('f') && n.offsetParent));
+  if(!n && dir === 'ArrowDown' && list.id === 'chList' && moreChannels()) return stepInList(cur, dir);
+  if(!n) return false;
+  n.focus({preventScroll:true});
+  n.scrollIntoView({block:'nearest'});   // keep it in view
+  return true;
+}
 function moveFocus(dir){
+  if(stepInList(document.activeElement, dir)) return;
   const els = visibleFocusables(), cur = document.activeElement;
   if(!cur || !els.includes(cur)){ (els.find(e => e.closest('#content')) || els[0])?.focus(); return; }
   const a = cur.getBoundingClientRect(), ax = a.left + a.width/2, ay = a.top + a.height/2;
