@@ -140,7 +140,7 @@ public class NativePlayerPlugin extends Plugin {
     private ProgressiveMediaSource.Factory fileFactory;
     private HlsMediaSource.Factory localFactory;   // plays the rewind buffer kept on the phone
     private TimeshiftRecorder rec;
-    private int rewindMin = 30;
+    private int rewindMin = 0;
     private boolean shifting = false;   // current channel plays from the rewind buffer
     private String liveSrc;             // provider address of the current channel
     private final java.util.HashSet<String> noRewind = new java.util.HashSet<>();   // channels the buffer couldn't record
@@ -170,7 +170,7 @@ public class NativePlayerPlugin extends Plugin {
         final boolean wantSide = call.getBoolean("side", false);
         final boolean bg = call.getBoolean("background", true);
         final String snd = call.getString("sound", sound);
-        final int rw = call.getInt("rewind", 30);
+        final int rw = call.getInt("rewind", 0);
         final boolean mr = call.getBoolean("matchRate", true);
         final boolean st2 = call.getBoolean("stats", false);
         final int sync = call.getInt("audioSync", 0);
