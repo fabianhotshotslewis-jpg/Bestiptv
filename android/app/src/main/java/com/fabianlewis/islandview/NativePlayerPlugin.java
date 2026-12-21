@@ -479,7 +479,6 @@ public class NativePlayerPlugin extends Plugin {
                         .build();
             }
         }.setEnableDecoderFallback(true);
-        renderers.forceEnableMediaCodecAsynchronousQueueing();   // steadier frame delivery on older TV boxes
         player = new ExoPlayer.Builder(a, renderers)
                 .setLoadControl(load)
                 .setSeekBackIncrementMs(10000)

@@ -414,6 +414,14 @@ body.kbm .chc:focus .tileArt{outline:3px solid var(--focus);outline-offset:3px}
   #cats .cat.on{background:color-mix(in srgb, var(--accent) 18%, transparent);color:var(--text)!important;box-shadow:inset 3px 0 0 var(--accent)}
   #cats .cnt,#cats .cat.on .cnt{background:none;color:var(--muted);font-weight:700;padding:0;min-width:0}
 }
+/* TVs: no blur or see-through effects, no moving backgrounds (they compete with the video for the TV's graphics chip) */
+body.tv *,body.tv *::before,body.tv *::after{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+body.tv #rail,body.tv #rail:hover,body.tv #rail:focus-within{background:var(--panel)}
+body.tv .btn.alt,body.tv #search,body.tv #chInfo,body.tv .box,body.tv .ep{background:var(--panel2)}
+body.tv #hero .hbg.blur,body.tv .dHero.blur::before{filter:none;opacity:.35}
+body.tv #hero .hbg{transition:none;transform:none}
+body.tv .card,body.tv .chc,body.tv #rail,body.tv #rail .lbl,body.tv #rail .wm,body.tv body.docked #dock,body.tv body.docked #main{transition:none!important}
+body.tv .card .pos,body.tv .chc .tileArt,body.tv #hero .hart,body.tv #hero .hpost{box-shadow:none}
 </style>
 </head>
 <body>
@@ -518,7 +526,7 @@ const IS_NATIVE = !!(CAP && CAP.isNativePlatform && CAP.isNativePlatform());
 const DESK = window.desk || null;            // Electron bridge (recording)
 const NP = IS_NATIVE && CAP.Plugins ? CAP.Plugins.NativePlayer : null;
 let kbMode = IS_NATIVE && !('ontouchstart' in window) && navigator.maxTouchPoints === 0;   // Android TV: remote only
-if(kbMode) document.body.classList.add('kbm');
+if(kbMode) document.body.classList.add('kbm', 'tv');   // TVs: lighter graphics so the video gets the power
 
 /* ================= storage ================= */
 const store = {
@@ -801,7 +809,7 @@ function startHero(){
   heroTimer = setInterval(() => {
     const H = $('#hero');
     if(!H){ clearInterval(heroTimer); return; }
-    if(H.contains(document.activeElement) || heroItems.length < 2) return;   // don't change while you're on it
+    if(P || H.contains(document.activeElement) || heroItems.length < 2) return;   // not while something is playing or you're on it
     heroIdx++; drawHero();
   }, 9000);
 }
