@@ -393,6 +393,25 @@ body.kbm .chc:focus .tileArt{outline:3px solid var(--focus);outline-offset:3px}
 .dHero #detail p{max-width:720px;line-height:1.55}
 .ep{background:var(--glass2,var(--panel2));border:1px solid color-mix(in srgb, var(--text) 8%, transparent);border-radius:16px}
 @media (max-width:760px){ .dHero{padding:16px;min-height:auto} .dHero #detail .poster{width:120px} }
+/* phone slide-out panel */
+@media (max-width:760px){
+  #drawer{background:linear-gradient(180deg,color-mix(in srgb, var(--accent) 14%, var(--panel)) 0%,var(--panel) 38%);border-right:1px solid color-mix(in srgb, var(--text) 10%, transparent);padding:0 12px 20px;border-radius:0 24px 24px 0}
+  .dHead{display:flex;align-items:center;gap:12px;padding:max(18px,env(safe-area-inset-top)) 6px 16px;margin-bottom:8px;border-bottom:1px solid color-mix(in srgb, var(--text) 10%, transparent)}
+  .dHead .logoMark{width:46px;height:46px;flex-shrink:0;filter:drop-shadow(0 4px 10px #0006)}
+  .dHead b{display:block;font-size:20px;font-weight:900;letter-spacing:-.2px;color:var(--text)}
+  .dHead b span{color:#ffb23e}
+  .dHead small{display:block;color:var(--muted);font-size:12px;margin-top:2px}
+  #drawerNav .nv{display:flex;align-items:center;gap:14px;width:100%;background:none;border:0;border-radius:14px;padding:11px 12px;margin:1px 0;font-size:16px;font-weight:700;color:var(--muted);text-align:left}
+  #drawerNav .nv svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+  #drawerNav .nv.on{background:color-mix(in srgb, var(--accent) 22%, transparent);color:var(--text);box-shadow:inset 3px 0 0 var(--accent)}
+  #drawerNav .nv.on svg{color:var(--accent)}
+  #drawerNav .nv:active{background:color-mix(in srgb, var(--text) 10%, transparent)}
+  #drawerNav .dh,#cats .dh2{font-size:12px;letter-spacing:1.3px;text-transform:uppercase;color:var(--muted);padding:18px 12px 8px;font-weight:800}
+  #cats .dh2{display:none}
+  #cats .cat{background:none;border:0;border-radius:12px;padding:10px 12px;margin:1px 0;color:var(--muted);font-weight:700;font-size:15px}
+  #cats .cat.on{background:color-mix(in srgb, var(--accent) 18%, transparent);color:var(--text)!important;box-shadow:inset 3px 0 0 var(--accent)}
+  #cats .cnt,#cats .cat.on .cnt{background:none;color:var(--muted);font-weight:700;padding:0;min-width:0}
+}
 </style>
 </head>
 <body>
@@ -711,8 +730,10 @@ const kindName = {home:'Home', live:'Live TV', guide:'TV Guide', movies:'Movies'
 /* ---- slide-out panel (phones): sections + categories ---- */
 function drawNav(){
   const N = $('#drawerNav');
-  N.innerHTML = '<div class="dh">Go to</div>' + Object.entries(kindName).map(([v, n]) =>
-    `<button class="cat f ${S.view === v ? 'on' : ''}" data-nv="${v}"><span>${{home:'🏠',live:'📺',guide:'🗓',movies:'🎬',series:'🎞',favs:'★',search:'🔍',settings:'⚙'}[v]}&nbsp; ${n}</span></button>`).join('')
+  const ui = S.account && S.account.user_info || {}, exp = ui.exp_date && +ui.exp_date ? new Date(+ui.exp_date * 1000).toLocaleDateString(undefined, {day:'numeric', month:'short', year:'numeric'}) : '';
+  N.innerHTML = `<div class="dHead"><span class="logoMark">${LOGO_SVG.replace(/ivSky|ivSea|ivClip/g, m => m + 'd')}</span><div><b>Island<span>View</span></b><small>${esc(S.cfg ? S.cfg.user : '')}${exp ? ' · until ' + esc(exp) : ''}</small></div></div>`
+    + Object.entries(kindName).map(([v, n]) =>
+    `<button class="nv f ${S.view === v ? 'on' : ''}" data-nv="${v}">${svgI(v)}<span>${n}</span></button>`).join('')
     + (['live','movies','series','guide'].includes(S.view) ? `<div class="dh">${kindName[S.view]} categories</div>` : '');
   N.querySelectorAll('[data-nv]').forEach(b => b.onclick = () => {
     const v = b.dataset.nv;
@@ -720,7 +741,7 @@ function drawNav(){
     if(!['live','movies','series','guide'].includes(v)) closeDrawer();   // stay open so a category can be picked
   });
 }
-function openDrawer(){ drawNav(); document.body.classList.add('drawer'); const on = $('#cats .cat.on') || $('#drawerNav .cat.on'); if(on){ on.scrollIntoView({block:'center'}); if(kbMode) on.focus(); } }
+function openDrawer(){ drawNav(); document.body.classList.add('drawer'); const on = $('#cats .cat.on') || $('#drawerNav .nv.on'); if(on){ on.scrollIntoView({block:'center'}); if(kbMode) on.focus(); } }
 function closeDrawer(){ document.body.classList.remove('drawer'); }
 $('#menuBtn').onclick = () => document.body.classList.contains('drawer') ? closeDrawer() : openDrawer();
 $('#scrim').onclick = closeDrawer;
