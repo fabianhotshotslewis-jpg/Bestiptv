@@ -3,6 +3,7 @@ package com.fabianlewis.islandview;
 import android.content.res.Configuration;
 import android.os.Bundle;
 import android.view.KeyEvent;
+import android.webkit.WebView;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.PluginHandle;
 
@@ -27,6 +28,25 @@ public class MainActivity extends BridgeActivity {
     public boolean dispatchKeyEvent(KeyEvent e) {
         NativePlayerPlugin p = player();
         if (p != null && p.handleKey(e)) return true;
+        // TV remote arrows go straight to the app's own navigation, whatever part of the screen
+        // Android thinks has focus and whatever this TV calls the buttons
+        String k = null;
+        switch (e.getKeyCode()) {
+            case KeyEvent.KEYCODE_DPAD_UP: k = "ArrowUp"; break;
+            case KeyEvent.KEYCODE_DPAD_DOWN: k = "ArrowDown"; break;
+            case KeyEvent.KEYCODE_DPAD_LEFT: k = "ArrowLeft"; break;
+            case KeyEvent.KEYCODE_DPAD_RIGHT: k = "ArrowRight"; break;
+            case KeyEvent.KEYCODE_CHANNEL_UP: k = "ChannelUp"; break;
+            case KeyEvent.KEYCODE_CHANNEL_DOWN: k = "ChannelDown"; break;
+        }
+        WebView wv = getBridge() == null ? null : getBridge().getWebView();
+        if (wv != null) {
+            if (!wv.hasFocus() && wv.isShown()) wv.requestFocus();
+            if (k != null) {
+                if (e.getAction() == KeyEvent.ACTION_DOWN) wv.evaluateJavascript("window.__tvKey&&window.__tvKey('" + k + "')", null);
+                return true;
+            }
+        }
         return super.dispatchKeyEvent(e);
     }
 

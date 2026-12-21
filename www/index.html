@@ -267,6 +267,15 @@ body.docked #dock{display:flex;flex-direction:column;flex-shrink:0}
 .chc .now{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #gsWrap{display:flex;gap:10px;margin-bottom:16px}
 #gs{flex:1;background:var(--panel2);border:1px solid var(--line);border-radius:14px;padding:13px 16px;font-size:17px}
+/* where the remote is: a bright white outline, different from the "selected" colour */
+html[data-theme]{--focus:#ffffff}
+/* dark text on light (yellow/amber) highlight colours so it stays readable */
+html[data-theme="ocean"],html[data-theme="island"],html[data-theme="midnight"],html:not([data-theme]){--onText:#1a1200}
+#cats .cat.on,#rail .ri.on{color:var(--onText,#fff)!important}
+#cats .cat.on .cnt{background:var(--onText,#fff);color:var(--accent)}
+html[data-theme="light"]{--focus:#0b57d0}
+body.kbm .f:focus{outline:3px solid var(--focus);outline-offset:2px;box-shadow:0 0 0 7px #0007,0 0 24px var(--focus)!important;position:relative;z-index:2}
+body.kbm .ch:focus,body.kbm .cat:focus,body.kbm .card:focus,body.kbm .chc:focus,body.kbm .tile:focus{transform:scale(1.025)}
 </style>
 </head>
 <body>
@@ -1573,8 +1582,14 @@ function moveFocus(dir){
   }
   if(best){ best.focus({preventScroll:true}); best.scrollIntoView({block:'nearest', inline:'nearest'}); }
 }
+// TV: the Android side hands remote arrows over here directly
+window.__tvKey = key => { const t = document.activeElement || document.body; t.dispatchEvent(new KeyboardEvent('keydown', {key, bubbles: true, cancelable: true})); };
+const KEYMAP = {Up:'ArrowUp', Down:'ArrowDown', Left:'ArrowLeft', Right:'ArrowRight', 19:'ArrowUp', 20:'ArrowDown', 21:'ArrowLeft', 22:'ArrowRight', 38:'ArrowUp', 40:'ArrowDown', 37:'ArrowLeft', 39:'ArrowRight', 23:'Enter'};
 document.addEventListener('keydown', e => {
-  const k = e.key, inInput = e.target.tagName === 'INPUT' && e.target.type !== 'range';
+  let k = KEYMAP[e.key] || e.key;   // older TVs use other names for the arrow buttons
+  if(!k || k === 'Unidentified') k = KEYMAP[e.keyCode] || k || '';
+  if(k === 'Enter' && e.key !== 'Enter' && document.activeElement && document.activeElement.click){ e.preventDefault(); document.activeElement.click(); return; }
+  const inInput = e.target.tagName === 'INPUT' && e.target.type !== 'range';
   if(k.startsWith('Arrow') || k === 'Enter'){ kbMode = true; document.body.classList.add('kbm'); }
   const playing = P && P.full && !NP;
   if(playing){
