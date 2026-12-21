@@ -369,6 +369,8 @@ const CAP = window.Capacitor;
 const IS_NATIVE = !!(CAP && CAP.isNativePlatform && CAP.isNativePlatform());
 const DESK = window.desk || null;            // Electron bridge (recording)
 const NP = IS_NATIVE && CAP.Plugins ? CAP.Plugins.NativePlayer : null;
+let kbMode = IS_NATIVE && !('ontouchstart' in window) && navigator.maxTouchPoints === 0;   // Android TV: remote only
+if(kbMode) document.body.classList.add('kbm');
 
 /* ================= storage ================= */
 const store = {
@@ -522,6 +524,7 @@ async function render(){
   $('#cats').classList.toggle('hide', !hasCats);
   $('#drawer').classList.toggle('nocats', !hasCats);
   drawNav();
+  if(['home','favs','settings'].includes(v) && kbMode && innerWidth > 760) setTimeout(() => { const ae = document.activeElement; if(!ae || ae === document.body || ae.closest('#rail')) focusFirst($('#content')); }, 700);
   if(v === 'home') return renderHome();
   if(v === 'search') return renderSearch();
   if(v === 'live') return renderLive();
@@ -548,6 +551,11 @@ async function renderCats(kind, onPick){
     .concat(shown.map(c => Object.assign({n: items ? (cnt[String(c.category_id)] || 0) : ''}, c)));
   if(!S.cat[kind] || !all.find(c => String(c.category_id) === String(S.cat[kind]))) S.cat[kind] = (shown[0] && String(shown[0].category_id)) || '__all';
   $('#cats').innerHTML = '<div class="dh2">Categories</div>' + all.map(c => `<button class="cat f ${String(c.category_id)===S.cat[kind]?'on':''}" data-c="${esc(c.category_id)}">${c.ico ? `<span class="ico">${c.ico}</span>` : ''}<span>${esc(c.category_name)}</span>${c.n !== '' && c.n != null ? `<span class="cnt">${c.n}</span>` : ''}</button>`).join('');
+  const ae = document.activeElement;
+  if(kbMode && innerWidth > 760 && (!ae || ae === document.body || (ae.closest && ae.closest('#rail,#top')))){
+    const on = $('#cats .cat.on');
+    if(on){ on.focus({preventScroll:true}); on.scrollIntoView({block:'center'}); }
+  }
   $('#cats').querySelectorAll('.cat').forEach(b => b.onclick = () => {
     S.cat[kind] = b.dataset.c; closeDrawer();
     $('#cats').querySelectorAll('.cat').forEach(x => x.classList.toggle('on', x === b));
@@ -1495,7 +1503,7 @@ function visibleFocusables(){
   return [...root.querySelectorAll('.f')].filter(el => { if(el.closest('.hide')) return false; const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; });
 }
 function focusFirst(scope){ const el = [...(scope||document).querySelectorAll('.f')].find(x => !x.closest('.hide')); if(el && kbMode) el.focus({preventScroll:false}); }
-let kbMode = false;
+
 function moveFocus(dir){
   const els = visibleFocusables(), cur = document.activeElement;
   if(!cur || !els.includes(cur)){ (els.find(e => e.closest('#content')) || els[0])?.focus(); return; }
