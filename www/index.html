@@ -36,6 +36,8 @@ button,input,select{font:inherit;color:inherit}
 #menu .box{width:min(360px,90vw);max-height:80vh;overflow-y:auto;margin:0}
 #menu .opt{display:block;width:100%;text-align:left;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin-top:6px;font-weight:600}
 #menu .opt.on{border-color:var(--accent);color:var(--accent)}
+#menu .box{border-radius:22px;padding:20px}
+#menu h3{font-size:20px;margin-bottom:6px}
 #menu .opt small{display:block;color:var(--muted);font-weight:400}
 /* channel sidebar while watching (wide screens) */
 #side{display:none}
@@ -1199,7 +1201,7 @@ async function renderSettings(){
     <div class="row"><span>Status</span><span>${esc(ui.status || 'Unknown')}</span></div>
     <div class="row"><span>Expires</span><span>${esc(exp)}</span></div>
     <div class="row"><span>Connections</span><span>${esc(ui.active_cons ?? '?')} of ${esc(ui.max_connections ?? '?')} in use</span></div>
-    <div class="row"><span></span><span><button class="btn alt f" id="sRefresh">↻ Reload channel lists</button><button class="btn alt f" id="sOut">Sign out</button></span></div>
+    <div class="row"><span></span><span><button class="btn alt f" id="sRefresh">↻ Reload channel lists</button><button class="btn alt f" id="sOut">Sign out</button>${IS_NATIVE ? '<button class="btn alt f" id="sExit">⏻ Exit app</button>' : ''}</span></div>
   </div>
   <div class="box"><h3>App updates</h3>
     <div class="row"><span>${APP_BUILD ? 'IslandView build ' + APP_BUILD : 'Development version'}</span><button class="btn alt f" id="sUpd">Check for updates</button></div>
@@ -1239,6 +1241,7 @@ async function renderSettings(){
   </div>
   <div class="box"><details class="help"><summary class="f">Remote control & keyboard keys</summary>
     <p>Arrows move around. OK/Enter selects. Videos start in half screen so you can keep browsing; on wide screens it shrinks while you scroll and grows back when you stop. In full screen, Left or ☰ Channels opens the channel list beside the picture. ⧉ Pop out keeps the picture floating over other apps. ⛶ Full screen enlarges the picture; Back returns to half screen, and ✕ Close stops it. Back/Esc goes back. While watching live TV: Up/Down changes channel; on Android, press OK to bring up the bar, then use ⟲ and ⟳ to rewind or skip forward. While watching a movie: Left/Right skips 10 seconds, OK pauses.</p></details></div>`;
+  if($('#sExit')) $('#sExit').onclick = confirmExit;
   $('#sOut').onclick = () => { store.set('cfg', null); S.cfg = null; S.data = {}; showLogin(); };
   $('#sRefresh').onclick = () => { S.data = {}; S.epg = {}; toast('Lists will reload'); go('live'); };
   C.querySelectorAll('[data-fmt]').forEach(b => b.onclick = () => { S.prefs.format = b.dataset.fmt; S.prefs.fmtSet = true; savePrefs(); renderSettings(); });
@@ -1523,6 +1526,13 @@ function openMenu(title, opts, pick){
   $('#menu').classList.remove('hide');
   $('#menuL').querySelectorAll('.opt').forEach(b => b.onclick = () => { closeMenu(); pick(opts[+b.dataset.i]); });
   ($('#menuL .opt.on') || $('#menuL .opt')).focus();
+}
+function confirmExit(){
+  openMenu('Exit IslandView?', [{value:'exit', label:'Exit', note:'Close the app'}, {value:'cancel', label:'Cancel', note:'Keep watching', on:true}], o => {
+    if(o.value !== 'exit') return;
+    if(P) closePlayer();
+    setTimeout(() => CAP.Plugins.App.exitApp(), 200);
+  });
 }
 function closeMenu(){ $('#menu').classList.add('hide'); if(menuBack && menuBack.focus) menuBack.focus(); }
 $('#menu').onclick = e => { if(e.target.id === 'menu') closeMenu(); };
@@ -1836,7 +1846,8 @@ $('#search').addEventListener('input', () => { clearTimeout(searchT); searchT = 
   else if(S.view === 'series' && S.data.series_list){ S.stack = []; drawSeries(); }
 }, 250); });
 if(IS_NATIVE && CAP.Plugins.App){
-  CAP.Plugins.App.addListener('backButton', () => { if(!back()) CAP.Plugins.App.minimizeApp ? CAP.Plugins.App.minimizeApp() : CAP.Plugins.App.exitApp(); });
+  // Back with nothing left to go back to: ask before closing the app
+  CAP.Plugins.App.addListener('backButton', () => { if(!back()) confirmExit(); });
 }
 
 /* ================= updates ================= */
