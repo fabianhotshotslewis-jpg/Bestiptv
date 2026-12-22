@@ -151,7 +151,7 @@ public class NativePlayerPlugin extends Plugin {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable hideBanner = () -> { if (banner != null) banner.setVisibility(View.GONE); };
     private final Runnable tick = new Runnable() {
-        @Override public void run() { sendProgress(); handler.postDelayed(this, 5000); }
+        @Override public void run() { sendProgress(); checkJerky(); handler.postDelayed(this, 5000); }
     };
 
     // ---------------- calls from the web app ----------------
@@ -670,7 +670,7 @@ public class NativePlayerPlugin extends Plugin {
         if (player != null) player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().clearOverridesOfType(C.TRACK_TYPE_VIDEO).build());
         triedAlt = false;
         retries = 0;
-        fpsCount = 0; fpsLastUs = -1; fpsPosted = false; measuredFps = 0; dropped = 0; SteadyVideoRenderer.lateShown = 0; SteadyVideoRenderer.lateSumUs = 0; playedOnce = false; reconnects = 0;
+        fpsCount = 0; fpsLastUs = -1; fpsPosted = false; measuredFps = 0; dropped = 0; jerkySince = 0; SteadyVideoRenderer.lateShown = 0; SteadyVideoRenderer.lateSumUs = 0; playedOnce = false; reconnects = 0;
         prepare(it.optString("url"), startMs);
         String sub = it.optString("sub", "");
         nowTitle = it.optString("title", "IslandView");
@@ -877,6 +877,24 @@ public class NativePlayerPlugin extends Plugin {
     private boolean pendingSys = false;
     private int sysW = 0, sysH = 0, sysRetries = 0;
     private final java.util.HashSet<String> sysFailed = new java.util.HashSet<>();
+
+    // On a TV, if the IslandView player keeps dropping frames on live TV (the TV's chip doesn't suit it),
+    // switch to the TV's built-in player once, unless a player was picked by hand.
+    private long jerkySince = 0;
+    private void checkJerky() {
+        if (player == null || !live || shifting || sysUrl != null || !isTv() || !player.isPlaying()) { jerkySince = 0; return; }
+        if (getContext().getSharedPreferences("iv", 0).contains("engine")) return;
+        if (jerkySince == 0) { jerkySince = System.currentTimeMillis(); jerkyBase = dropped; return; }
+        long secs = (System.currentTimeMillis() - jerkySince) / 1000;
+        if (secs >= 15 && (dropped - jerkyBase) > secs * 5) {   // more than 5 frames a second thrown away
+            getContext().getSharedPreferences("iv", 0).edit().putString("engine", "tv").apply();
+            sysFailed.clear();
+            restartCurrent();
+            showBanner("Picture was jerky, so live TV now uses the TV's built-in player (change in Settings)", 5000);
+            JSObject p = new JSObject(); p.put("engine", "tv"); notifyListeners("prefs", p);
+        }
+    }
+    private int jerkyBase = 0;
 
     private boolean useSystem() { return "tv".equals(getContext().getSharedPreferences("iv", 0).getString("engine", "exo")); }
 
