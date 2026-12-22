@@ -153,6 +153,8 @@ details.help p{color:var(--muted);margin-top:6px}
 #login form{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:24px;width:min(420px,92vw)}
 #login h1{color:var(--accent);margin-bottom:4px}
 #login label{display:block;margin:12px 0 4px;color:var(--muted);font-size:13px}
+#login .ltabs{display:flex;gap:6px;margin:14px 0 4px}
+#login .ltabs .tab{flex:1;text-align:center}
 #login input{width:100%;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:10px}
 #loginErr{color:var(--bad);margin-top:10px;min-height:20px}
 /* player */
@@ -466,17 +468,25 @@ body.tv .card .pos,body.tv .chc .tileArt,body.tv #hero .hart,body.tv #hero .hpos
   <form id="loginForm" autocomplete="off">
     <div class="loginLogo"><span class="logoMark"></span></div>
     <h1>Island<span style="color:#ffb23e">View</span></h1>
-    <div class="sub">Sign in with your provider's Xtream Codes details.</div>
-    <label>Server address</label>
-    <input id="lServer" class="f" placeholder="http://example.com:8080" required>
-    <label>Username</label>
-    <input id="lUser" class="f" required>
-    <label>Password</label>
-    <input id="lPass" class="f" type="password" required>
+    <div class="ltabs"><button type="button" class="tab f on" data-lt="x">Xtream Codes</button><button type="button" class="tab f" data-lt="m">M3U playlist</button></div>
+    <div id="lx">
+      <label>Server address</label>
+      <input id="lServer" class="f" placeholder="http://example.com:8080">
+      <label>Username</label>
+      <input id="lUser" class="f">
+      <label>Password</label>
+      <input id="lPass" class="f" type="password">
+    </div>
+    <div id="lm" class="hide">
+      <label>Playlist link (M3U)</label>
+      <input id="lUrl" class="f" placeholder="http://…/get.php?username=…  or  …/playlist.m3u">
+      <label>TV guide link (optional)</label>
+      <input id="lEpg" class="f" placeholder="http://…/xmltv.php  or  …/guide.xml.gz">
+    </div>
     <button class="btn f" type="submit" style="width:100%;margin-top:16px">Sign in</button>
     <div id="loginErr"></div>
     <details class="help"><summary class="f">Where do I find these?</summary>
-      <p>Your IPTV provider sends these when you subscribe, usually as "Xtream Codes" or "Xtream API" login: a server address (with port), a username and a password. Your details are stored only on this device.</p>
+      <p>Your IPTV provider sends these when you subscribe. Either an "Xtream Codes" login (server address with port, username and password) or an M3U playlist link, sometimes with a separate TV guide (EPG / XMLTV) link. If you have both, Xtream Codes gives the fullest experience. Your details are stored only on this device.</p>
     </details>
   </form>
 </div>
@@ -579,6 +589,7 @@ function apiUrl(action, extra){
   return url;
 }
 async function api(action, extra){
+  if(isM3U()){ await ensureM3U(); return m3uApi(action, extra); }
   const url = apiUrl(action, extra);
   const r = await fetch(url);
   if(!r.ok) throw new Error('Server replied '+r.status);
@@ -594,7 +605,7 @@ function loadErr(what, e){
   return `<div class="empty">Couldn't load ${what || 'this page'} from your provider.<br><small>${esc(e && e.message || '')}</small><br><br><button class="btn f" onclick="render()">↻ Try again</button></div>`;
 }
 const asList = d => Array.isArray(d) ? d : Object.values(d || {});
-function listName(action){ let h = 0; const k = S.cfg.server + '|' + S.cfg.user; for(let i = 0; i < k.length; i++) h = (h * 31 + k.charCodeAt(i)) | 0; return 'a' + (h >>> 0) + '_' + action + '.json'; }
+function listName(action){ let h = 0; const k = isM3U() ? S.cfg.url : S.cfg.server + '|' + S.cfg.user; for(let i = 0; i < k.length; i++) h = (h * 31 + k.charCodeAt(i)) | 0; return 'a' + (h >>> 0) + '_' + action + '.json'; }
 async function readListFile(path){
   const r = await fetch(CAP.convertFileSrc('file://' + path));
   return JSON.parse(await r.text());
@@ -602,6 +613,11 @@ async function readListFile(path){
 const loading = {};
 async function load(key, action){
   if(S.data[key]) return S.data[key];
+  if(isM3U()){
+    const m = await ensureM3U();
+    const map = {live_cats: m.cats.live, vod_cats: m.cats.vod, series_cats: m.cats.series, live_streams: m.live, vod_streams: m.vod, series_list: m.series};
+    return S.data[key] = map[key] || [];
+  }
   if(loading[key]) return loading[key];
   loading[key] = (async () => {
     try{
@@ -634,9 +650,10 @@ function refreshList(key, action, name){
   FF.toFile({url: apiUrl(action), name}).then(r => readListFile(r.path)).then(d => { S.data[key] = asList(d); }).catch(() => {});
 }
 const U = () => `${encodeURIComponent(S.cfg.user)}/${encodeURIComponent(S.cfg.pass)}`;
-const liveUrl = (id, fmt) => `${base()}/live/${U()}/${id}.${fmt || S.prefs.format}`;
-const vodUrl = (id, ext) => `${base()}/movie/${U()}/${id}.${ext || 'mp4'}`;
-const epUrl = (id, ext) => `${base()}/series/${U()}/${id}.${ext || 'mp4'}`;
+const m3uUrl = id => (S.m3u && S.m3u.byId.get(String(id))) || '';
+const liveUrl = (id, fmt) => isM3U() ? m3uUrl(id) : `${base()}/live/${U()}/${id}.${fmt || S.prefs.format}`;
+const vodUrl = (id, ext) => isM3U() ? m3uUrl(id) : `${base()}/movie/${U()}/${id}.${ext || 'mp4'}`;
+const epUrl = (id, ext) => isM3U() ? m3uUrl(id) : `${base()}/series/${U()}/${id}.${ext || 'mp4'}`;
 function catchupUrl(streamId, prog, fmt){
   // EPG "start" is in the provider's own clock, which is what timeshift expects
   const m = /^(\d{4}-\d\d-\d\d) (\d\d):(\d\d)/.exec(prog.start || '');
@@ -650,6 +667,7 @@ async function shortEpg(id, limit){
   const k = id+':'+(limit||8), hit = S.epg[k];
   if(hit && Date.now() - hit.t < 10*60e3) return hit.v;
   let list = [];
+  if(isM3U()) return m3uEpg(String(id), limit || 8);
   try{
     const d = await api('get_short_epg', {stream_id:id, limit: limit||8});
     list = (d && d.epg_listings || []).map(normProg);
@@ -658,6 +676,7 @@ async function shortEpg(id, limit){
   return list;
 }
 async function fullEpg(id){
+  if(isM3U()) return m3uEpg(String(id));
   try{
     const d = await api('get_simple_data_table', {stream_id:id});
     return (d && d.epg_listings || []).map(normProg).sort((a,b) => a.start_timestamp - b.start_timestamp);
@@ -670,15 +689,195 @@ function normProg(p){
 }
 async function pool(items, n, fn){ let i = 0; await Promise.all(Array.from({length:n}, async () => { while(i < items.length){ const x = items[i++]; await fn(x); } })); }
 
+
+/* ================= M3U playlists =================
+   A plain M3U link is read and sorted into Live TV / Movies / Series with their groups as
+   categories. Links that are really Xtream accounts (get.php?username=…) use the full Xtream
+   connection instead, so the guide, catch-up and movie details work. */
+const isM3U = () => !!(S.cfg && S.cfg.type === 'm3u');
+function xtreamFromM3U(url){
+  try{
+    const u = new URL(url), q = u.searchParams;
+    if(/get\.php$/i.test(u.pathname) && q.get('username') && q.get('password'))
+      return {server: u.origin, user: q.get('username'), pass: q.get('password')};
+  }catch(e){}
+  return null;
+}
+async function bytesToText(buf){
+  const b = new Uint8Array(buf);
+  if(b[0] === 0x1f && b[1] === 0x8b && window.DecompressionStream){   // .gz file
+    const st = new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'));
+    return await new Response(st).text();
+  }
+  return new TextDecoder().decode(b);
+}
+// download (or reuse the saved copy of) a playlist / guide file
+async function fetchBig(url, name, fresh){
+  if(FF){
+    const c = await FF.cached({name}).catch(() => ({}));
+    if(c && c.path && c.ageMs < fresh){ try{ return await bytesToText(await (await fetch(CAP.convertFileSrc('file://' + c.path))).arrayBuffer()); }catch(e){} }
+    try{
+      const r = await FF.toFile({url, name});
+      return await bytesToText(await (await fetch(CAP.convertFileSrc('file://' + r.path))).arrayBuffer());
+    }catch(e){
+      if(c && c.path){ return await bytesToText(await (await fetch(CAP.convertFileSrc('file://' + c.path))).arrayBuffer()); }   // offline: use the old copy
+      throw e;
+    }
+  }
+  let err;
+  for(let i = 0; i < 3; i++){
+    try{ const r = await fetch(url); if(!r.ok) throw new Error('Server replied ' + r.status); return await bytesToText(await r.arrayBuffer()); }
+    catch(e){ err = e; await new Promise(r => setTimeout(r, 1200 * (i + 1))); }
+  }
+  throw err;
+}
+function m3uAttrs(line){
+  // attributes sit between "#EXTINF:-1" and the first comma that isn't inside quotes
+  let q = false, cut = -1;
+  for(let i = 8; i < line.length; i++){ const ch = line[i]; if(ch === '"') q = !q; else if(ch === ',' && !q){ cut = i; break; } }
+  const head = cut < 0 ? line : line.slice(0, cut), name = cut < 0 ? '' : line.slice(cut + 1).trim();
+  const a = {}; head.replace(/([\w-]+)="([^"]*)"/g, (m, k, v) => { a[k.toLowerCase()] = v; return m; });
+  return {a, name};
+}
+function parseM3U(text){
+  const out = {live: [], vod: [], series: [], cats: {live: [], vod: [], series: []}, byId: new Map(), tvg: new Map()};
+  const gid = {live: new Map(), vod: new Map(), series: new Map()}, seriesBy = new Map();
+  const cat = (kind, g) => { if(!gid[kind].has(g)){ const id = kind[0] + gid[kind].size; gid[kind].set(g, id); out.cats[kind].push({category_id: id, category_name: g}); } return gid[kind].get(g); };
+  let cur = null, n = 0;
+  const lines = text.split(/\r?\n/);
+  for(let raw of lines){
+    const l = raw.trim(); if(!l) continue;
+    if(l.startsWith('#EXTINF')){ cur = m3uAttrs(l); continue; }
+    if(l.startsWith('#EXTGRP:')){ if(cur) cur.grp = l.slice(8).trim(); continue; }
+    if(l[0] === '#') continue;
+    const e = cur || {a: {}, name: ''}; cur = null;
+    const url = l, name = e.name || e.a['tvg-name'] || url.split('/').pop();
+    const group = e.a['group-title'] || e.grp || 'Other', logo = e.a['tvg-logo'] || '';
+    const ext = (url.split('?')[0].match(/\.([a-z0-9]{2,4})$/i) || [])[1] || '';
+    const isSeries = /\/series\//i.test(url), isVod = !isSeries && (/\/movie\//i.test(url) || /^(mp4|mkv|avi|mov|m4v|webm)$/i.test(ext));
+    const id = 'm' + (++n);
+    if(isSeries){
+      const m = name.match(/^(.*?)[\s._-]*S(\d{1,2})[\s._-]*E(\d{1,3})/i);
+      const show = (m ? m[1] : name).replace(/[\s._-]+$/, '') || name, season = m ? String(+m[2]) : '1';
+      let sr = seriesBy.get(show + '|' + group);
+      if(!sr){ sr = {series_id: 's' + seriesBy.size, name: show, cover: logo, category_id: cat('series', group), _eps: {}}; seriesBy.set(show + '|' + group, sr); out.series.push(sr); }
+      const eps = sr._eps[season] = sr._eps[season] || [];
+      const epn = m ? +m[3] : eps.length + 1, rest = m ? name.slice(m[0].length).replace(/^[\s._:-]+/, '') : '';
+      const ep = {id, episode_num: epn, title: rest || ('Episode ' + epn), container_extension: ext || 'mp4', info: {movie_image: logo}};
+      eps.push(ep); out.byId.set(id, url);
+    } else if(isVod){
+      out.vod.push({stream_id: id, name, stream_icon: logo, category_id: cat('vod', group), container_extension: ext || 'mp4', added: String(n)});
+      out.byId.set(id, url);
+    } else {
+      out.live.push({num: out.live.length + 1, stream_id: id, name, stream_icon: logo, category_id: cat('live', group), epg_channel_id: e.a['tvg-id'] || '', tv_archive: 0});
+      out.byId.set(id, url);
+      if(e.a['tvg-id']) out.tvg.set(id, e.a['tvg-id']);
+    }
+  }
+  return out;
+}
+let m3uLoading = null;
+async function ensureM3U(){
+  if(S.m3u) return S.m3u;
+  if(m3uLoading) return m3uLoading;
+  m3uLoading = (async () => {
+    const text = await fetchBig(S.cfg.url, listName('m3u'), LIST_FRESH);
+    if(!/#EXTM3U|#EXTINF/i.test(text.slice(0, 4096))) throw new Error("That link didn't return an M3U playlist");
+    S.m3u = parseM3U(text);
+    if(S.cfg.epg) loadXmltv().catch(() => {});   // guide loads in the background
+    return S.m3u;
+  })();
+  try{ return await m3uLoading; } finally { m3uLoading = null; }
+}
+// TV guide (XMLTV): keep only programmes for channels in the playlist, from 2 hours ago to 24 hours ahead
+async function loadXmltv(){
+  const text = await fetchBig(S.cfg.epg, listName('epg'), 12 * 3600e3);
+  const want = new Map(); S.m3u.tvg.forEach((tid, id) => { const k = tid.toLowerCase(); if(!want.has(k)) want.set(k, []); want.get(k).push(id); });
+  const t0 = nowTs() - 2 * 3600, t1 = nowTs() + 24 * 3600, guide = {};
+  const ts = v => { const m = /^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)\s*([+-]\d{4})?/.exec(v || ''); if(!m) return 0;
+    let t = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) / 1000; if(m[7]){ const z = +m[7]; t -= Math.sign(z) * (Math.floor(Math.abs(z) / 100) * 3600 + (Math.abs(z) % 100) * 60); } return t; };
+  const unx = s => s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;|&#39;/g, "'");
+  const re = /<programme\b([^>]*)>([\s\S]*?)<\/programme>/g; let m;
+  while((m = re.exec(text))){
+    const ch = (/channel="([^"]*)"/.exec(m[1]) || [])[1]; if(!ch) continue;
+    const ids = want.get(ch.toLowerCase()); if(!ids) continue;
+    const a = ts((/start="([^"]*)"/.exec(m[1]) || [])[1]), b = ts((/stop="([^"]*)"/.exec(m[1]) || [])[1]);
+    if(!a || !b || b < t0 || a > t1) continue;
+    const title = unx((/<title[^>]*>([\s\S]*?)<\/title>/.exec(m[2]) || [])[1] || ''), desc = unx((/<desc[^>]*>([\s\S]*?)<\/desc>/.exec(m[2]) || [])[1] || '');
+    const d = new Date(a * 1000), start = `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:00`;
+    const prog = {title, desc, start, start_timestamp: a, stop_timestamp: b, has_archive: false};
+    ids.forEach(id => (guide[id] = guide[id] || []).push(prog));
+  }
+  Object.values(guide).forEach(l => l.sort((x, y) => x.start_timestamp - y.start_timestamp));
+  S.m3u.guide = guide; S.epg = {};
+}
+function m3uEpg(id, limit){
+  const l = (S.m3u && S.m3u.guide && S.m3u.guide[id]) || [], t = nowTs();
+  return limit ? l.filter(p => p.stop_timestamp > t).slice(0, limit) : l;
+}
+function m3uApi(action, extra){
+  const m = S.m3u || {live: [], vod: [], series: []};
+  if(!action) return {user_info: {auth: 1, status: 'Active', exp_date: null, max_connections: '?', active_cons: '?'}};
+  if(action === 'get_vod_info'){ const v = m.vod.find(x => x.stream_id === String(extra.vod_id)) || {}; return {info: {movie_image: v.stream_icon}, movie_data: {container_extension: v.container_extension}}; }
+  if(action === 'get_series_info'){ const sr = m.series.find(x => x.series_id === String(extra.series_id)) || {}; return {info: {cover: sr.cover}, episodes: sr._eps || {}}; }
+  return [];
+}
+
 /* ================= login ================= */
 function showLogin(err){
   $('#login').classList.remove('hide');
-  if(S.cfg){ $('#lServer').value = S.cfg.server; $('#lUser').value = S.cfg.user; }
+  if(S.cfg && S.cfg.type === 'm3u'){ setLoginMode('m'); $('#lUrl').value = S.cfg.url; $('#lEpg').value = S.cfg.epg || ''; }
+  else if(S.cfg){ setLoginMode('x'); $('#lServer').value = S.cfg.server; $('#lUser').value = S.cfg.user; }
   $('#loginErr').textContent = err || '';
   setTimeout(() => $('#lServer').focus(), 50);
 }
+let loginMode = 'x';
+function setLoginMode(m){
+  loginMode = m;
+  document.querySelectorAll('[data-lt]').forEach(b => b.classList.toggle('on', b.dataset.lt === m));
+  $('#lx').classList.toggle('hide', m !== 'x'); $('#lm').classList.toggle('hide', m !== 'm');
+  $('#loginErr').textContent = '';
+}
+document.querySelectorAll('[data-lt]').forEach(b => b.onclick = () => setLoginMode(b.dataset.lt));
+async function signInM3U(){
+  let url = $('#lUrl').value.trim(), epg = $('#lEpg').value.trim();
+  if(!url) throw new Error('Paste your playlist link');
+  if(!/^https?:\/\//i.test(url)) url = 'http://' + url;
+  if(epg && !/^https?:\/\//i.test(epg)) epg = 'http://' + epg;
+  // many provider M3U links are Xtream accounts underneath: use the full connection when they are
+  const xt = xtreamFromM3U(url);
+  if(xt){
+    S.cfg = xt;
+    try{
+      const d = await api('');
+      if(d && d.user_info && +d.user_info.auth !== 0){ S.account = d; return xt; }
+    }catch(e){}
+  }
+  const cfg = {type: 'm3u', url, epg};
+  S.cfg = cfg; S.m3u = null; S.data = {};
+  $('#loginErr').textContent = 'Reading playlist…';
+  const m = await ensureM3U();
+  if(!m.live.length && !m.vod.length && !m.series.length) throw new Error('No channels found in that playlist');
+  return cfg;
+}
 $('#loginForm').onsubmit = async e => {
   e.preventDefault();
+  if(loginMode === 'm'){
+    const prev = S.cfg;
+    $('#loginErr').textContent = 'Connecting…';
+    try{
+      const cfg = await signInM3U();
+      store.set('cfg', cfg); S.data = {}; S.epg = {};
+      $('#login').classList.add('hide');
+      if(!cfg.type) toast('Your link is an Xtream account, so IslandView is using the full connection (guide, catch-up and movie details included).', 6000);
+      go('home');
+    }catch(err){
+      S.cfg = prev; S.m3u = null;
+      $('#loginErr').textContent = (err.message === 'Failed to fetch' ? 'Could not reach that link. Check it and try again.' : err.message);
+    }
+    return;
+  }
+  if(!$('#lServer').value.trim() || !$('#lUser').value.trim()){ $('#loginErr').textContent = 'Enter the server address, username and password'; return; }
   let server = $('#lServer').value.trim();
   if(!/^https?:\/\//i.test(server)) server = 'http://' + server;
   const cfg = {server, user: $('#lUser').value.trim(), pass: $('#lPass').value};
@@ -1250,11 +1449,12 @@ async function renderSettings(){
   const exp = ui.exp_date && +ui.exp_date ? new Date(+ui.exp_date*1000).toLocaleDateString() : 'No expiry given';
   C.innerHTML = `
   <div class="box"><h3>Account</h3>
-    <div class="row"><span>Server</span><span class="sub" style="margin:0">${esc(S.cfg.server)}</span></div>
-    <div class="row"><span>Username</span><span>${esc(S.cfg.user)}</span></div>
-    <div class="row"><span>Status</span><span>${esc(ui.status || 'Unknown')}</span></div>
+    ${isM3U() ? `<div class="row"><span>M3U playlist</span><span class="sub" style="margin:0;word-break:break-all">${esc(S.cfg.url.replace(/(password|pass|token)=[^&]*/gi, '$1=•••'))}</span></div>
+    <div class="row"><span>TV guide</span><span>${S.cfg.epg ? (S.m3u && S.m3u.guide ? 'Loaded' : 'Loading or not available') : 'None added'}</span></div>` : `<div class="row"><span>Server</span><span class="sub" style="margin:0">${esc(S.cfg.server)}</span></div>
+    <div class="row"><span>Username</span><span>${esc(S.cfg.user)}</span></div>`}
+${isM3U() ? '' : `<div class="row"><span>Status</span><span>${esc(ui.status || 'Unknown')}</span></div>
     <div class="row"><span>Expires</span><span>${esc(exp)}</span></div>
-    <div class="row"><span>Connections</span><span>${esc(ui.active_cons ?? '?')} of ${esc(ui.max_connections ?? '?')} in use</span></div>
+    <div class="row"><span>Connections</span><span>${esc(ui.active_cons ?? '?')} of ${esc(ui.max_connections ?? '?')} in use</span></div>`}
     <div class="row"><span></span><span><button class="btn alt f" id="sRefresh">↻ Reload channel lists</button><button class="btn alt f" id="sOut">Sign out</button>${IS_NATIVE ? '<button class="btn alt f" id="sExit">⏻ Exit app</button>' : ''}</span></div>
   </div>
   <div class="box"><h3>App updates</h3>
@@ -1296,8 +1496,8 @@ async function renderSettings(){
   <div class="box"><details class="help"><summary class="f">Remote control & keyboard keys</summary>
     <p>Arrows move around. OK/Enter selects. Videos start in half screen so you can keep browsing; on wide screens it shrinks while you scroll and grows back when you stop. In full screen, Left or ☰ Channels opens the channel list beside the picture. ⧉ Pop out keeps the picture floating over other apps. ⛶ Full screen enlarges the picture; Back returns to half screen, and ✕ Close stops it. Back/Esc goes back. While watching live TV: Up/Down changes channel; on Android, press OK to bring up the bar, then use ⟲ and ⟳ to rewind or skip forward. While watching a movie: Left/Right skips 10 seconds, OK pauses.</p></details></div>`;
   if($('#sExit')) $('#sExit').onclick = confirmExit;
-  $('#sOut').onclick = () => { store.set('cfg', null); S.cfg = null; S.data = {}; showLogin(); };
-  $('#sRefresh').onclick = async () => { if(FF) await FF.clear().catch(() => {}); S.data = {}; S.epg = {}; toast('Downloading fresh lists…'); go('live'); };
+  $('#sOut').onclick = () => { store.set('cfg', null); S.cfg = null; S.data = {}; S.m3u = null; showLogin(); };
+  $('#sRefresh').onclick = async () => { if(FF) await FF.clear().catch(() => {}); S.data = {}; S.epg = {}; S.m3u = null; toast('Downloading fresh lists…'); go('live'); };
   C.querySelectorAll('[data-fmt]').forEach(b => b.onclick = () => { S.prefs.format = b.dataset.fmt; S.prefs.fmtSet = true; savePrefs(); renderSettings(); });
  $('#sUpd').onclick = () => checkUpdate(true);
  C.querySelectorAll('.theme').forEach(b => b.onclick = () => { S.prefs.theme = b.dataset.theme; savePrefs(); applyTheme(); renderSettings(); });
