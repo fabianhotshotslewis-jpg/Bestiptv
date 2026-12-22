@@ -25,6 +25,9 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    private boolean jsBusy = false;
+    private long jsSentAt = 0;
+
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
         NativePlayerPlugin p = player();
@@ -44,7 +47,15 @@ public class MainActivity extends BridgeActivity {
         if (wv != null) {
             if (!wv.hasFocus() && wv.isShown()) wv.requestFocus();
             if (k != null) {
-                if (e.getAction() == KeyEvent.ACTION_DOWN) wv.evaluateJavascript("window.__tvKey&&window.__tvKey('" + k + "')", null);
+                if (e.getAction() == KeyEvent.ACTION_DOWN) {
+                    // holding a button repeats it very fast; skip repeats while the app is still busy with the
+                    // last one, so moves never pile up and keep going after you let go
+                    long now = android.os.SystemClock.uptimeMillis();
+                    if (e.getRepeatCount() > 0 && jsBusy && now - jsSentAt < 600) return true;
+                    jsBusy = true;
+                    jsSentAt = now;
+                    wv.evaluateJavascript("window.__tvKey&&window.__tvKey('" + k + "')", r -> jsBusy = false);
+                }
                 return true;
             }
         }

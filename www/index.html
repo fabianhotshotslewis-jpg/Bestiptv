@@ -1081,8 +1081,12 @@ async function renderHome(){
     // hero: the channel you watch most recently, then new films
     heroItems = []; heroIdx = 0;
     const heroCh = nowList.slice(0, 2);
-    for(const s of heroCh){
-      const e = await shortEpg(s.stream_id, 2), c = e.find(p => p.start_timestamp <= nowTs() && p.stop_timestamp > nowTs());
+    // start the film and series lists now, side by side, while the rest of home is drawn
+    const vodP = load('vod_streams', 'get_vod_streams').catch(() => []), serP = load('series_list', 'get_series').catch(() => []);
+    // what's on now: asked for together, and never holds up the screen for long
+    const epgs = await Promise.all(heroCh.map(s => Promise.race([shortEpg(s.stream_id, 2), new Promise(r => setTimeout(() => r([]), 2500))])));
+    for(const [hi, s] of heroCh.entries()){
+      const e = epgs[hi] || [], c = e.find(p => p.start_timestamp <= nowTs() && p.stop_timestamp > nowTs());
       const i = nowList.indexOf(s);
       heroItems.push({live: true, tag: 'Live now · ' + s.name, title: c ? c.title : s.name, desc: c ? `${hm(c.start_timestamp)}–${hm(c.stop_timestamp)}  ${c.desc || ''}` : '', logo: s.stream_icon,
         bg: s.stream_icon, blur: true, go: '▶ Watch live', act: () => { liveList = nowList; playLive(i); },
@@ -1091,7 +1095,7 @@ async function renderHome(){
     if(S.view !== 'home' || !$('#hero')) return;
     drawHero(); startHero();
     // films: continue watching, new arrivals (and the hero picks up a few with artwork)
-    const vod = await load('vod_streams', 'get_vod_streams').catch(() => []);
+    const vod = await vodP;
     if(S.view !== 'home' || !$('#hCont')) return;
     const vById = new Map(vod.map(x => [String(x.stream_id), x]));
     const openMovie = m => { go('movies'); setTimeout(() => push(() => movieDetail(m)), 50); };
@@ -1101,7 +1105,7 @@ async function renderHome(){
     if(newV.length) $('#hNewV').innerHTML = `<div class="rowT">New movies</div><div class="strip">${newV.map(vodCard).join('')}</div>`;
     [$('#hCont'), $('#hNewV')].forEach(el => el.querySelectorAll('.card').forEach(b => b.onclick = () => openMovie(vById.get(b.dataset.id))));
     const featured = (cont.length ? [cont[0]] : []).concat(newV.filter(m => m !== cont[0]).slice(0, 3));
-    const infos = await Promise.all(featured.map(m => api('get_vod_info', {vod_id: m.stream_id}).catch(() => null)));
+    const infos = await Promise.all(featured.map(m => Promise.race([api('get_vod_info', {vod_id: m.stream_id}).catch(() => null), new Promise(r => setTimeout(() => r(null), 3000))])));
     if(S.view !== 'home' || !$('#hero')) return;
     featured.forEach((m, k) => {
       const d = infos[k] || {}, info = d.info || {}, bd = Array.isArray(info.backdrop_path) ? info.backdrop_path[0] : info.backdrop_path;
@@ -1114,7 +1118,7 @@ async function renderHome(){
         more: 'ⓘ More info', moreAct: () => openMovie(m)});
     });
     drawHero();
-    const ser = await load('series_list', 'get_series').catch(() => []);
+    const ser = await serP;
     if(S.view !== 'home' || !$('#hNewS')) return;
     const sById = new Map(ser.map(x => [String(x.series_id), x]));
     const newS = ser.slice().sort((a,b) => (+b.last_modified || 0) - (+a.last_modified || 0)).slice(0, 24);
@@ -2035,7 +2039,9 @@ if(NP){
 /* ================= remote / keyboard navigation ================= */
 function visibleFocusables(){
   const root = P && P.full && !NP ? $('#player') : !$('#login').classList.contains('hide') ? $('#login') : document;
-  return [...root.querySelectorAll('.f')].filter(el => { if(el.closest('.hide')) return false; const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; });
+  const out = [];
+  for(const el of root.querySelectorAll('.f')){ const r = el.getBoundingClientRect(); if(r.width > 0 && r.height > 0) out.push([el, r]); }   // hidden ones measure 0×0
+  return out;
 }
 function focusFirst(scope){ const el = [...(scope||document).querySelectorAll('.f')].find(x => !x.closest('.hide')); if(el && kbMode) el.focus({preventScroll:false}); }
 
@@ -2054,20 +2060,21 @@ function stepInList(cur, dir){
 function moveFocus(dir){
   if(stepInList(document.activeElement, dir)) return;
   const els = visibleFocusables(), cur = document.activeElement;
-  if(!cur || !els.includes(cur)){ (els.find(e => e.closest('#content')) || els[0])?.focus(); return; }
+  if(!cur || !els.some(x => x[0] === cur)){ const f = els.find(x => x[0].closest('#content')) || els[0]; if(f) f[0].focus(); return; }
   const a = cur.getBoundingClientRect(), ax = a.left + a.width/2, ay = a.top + a.height/2;
   let best = null, bs = Infinity;
   const horiz = dir === 'ArrowLeft' || dir === 'ArrowRight';
-  const box = el => el.closest('#chList,#chInfo,#cats,#guide,#content,#top,#osd,#login form');
+  const boxes = new Map(), boxRects = new Map();
+  const box = el => { let b = boxes.get(el); if(b === undefined){ b = el.closest('#chList,#chInfo,#cats,#guide,#content,#top,#osd,#login form'); boxes.set(el, b); } return b; };
+  const boxRect = c => { let r = boxRects.get(c); if(!r){ r = c ? c.getBoundingClientRect() : {top:0, bottom:innerHeight, left:0, right:innerWidth}; boxRects.set(c, r); } return r; };
   const curBox = box(cur);
-  const seen = el => { // inside its scroll area's visible part?
-    const r = el.getBoundingClientRect(), c = box(el), cr = c ? c.getBoundingClientRect() : {top:0, bottom:innerHeight, left:0, right:innerWidth};
-    return r.bottom > cr.top + 2 && r.top < cr.bottom - 2 && r.right > cr.left + 2 && r.left < cr.right - 2;
-  };
-  for(const el of els){
+  for(const [el, b] of els){
     if(el === cur) continue;
-    if(box(el) !== curBox && !seen(el)) continue;
-    const b = el.getBoundingClientRect();
+    const bx = box(el), cr = boxRect(bx);
+    const inView = b.bottom > cr.top + 2 && b.top < cr.bottom - 2 && b.right > cr.left + 2 && b.left < cr.right - 2;
+    if(bx !== curBox && !inView) continue;
+    // far off-screen in the same area: not a sensible next stop unless nothing closer exists
+    if(!inView && (dir === 'ArrowDown' ? b.top - a.bottom : dir === 'ArrowUp' ? a.top - b.bottom : 0) > innerHeight * 1.5) continue;
     let p;
     if(dir === 'ArrowDown') p = b.top - a.bottom; else if(dir === 'ArrowUp') p = a.top - b.bottom;
     else if(dir === 'ArrowRight') p = b.left - a.right; else p = a.left - b.right;
