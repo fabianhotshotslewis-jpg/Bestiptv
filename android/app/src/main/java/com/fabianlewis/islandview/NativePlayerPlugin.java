@@ -61,6 +61,7 @@ import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector;
 import androidx.media3.exoplayer.hls.DefaultHlsExtractorFactory;
 import androidx.media3.exoplayer.hls.HlsMediaSource;
 import androidx.media3.exoplayer.source.MediaSource;
@@ -485,11 +486,24 @@ public class NativePlayerPlugin extends Plugin {
                 .setSeekForwardIncrementMs(10000)
                 .build();
         player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().setMinVideoSize(0, 700).build());
+        applyTunnel();
         player.setWakeMode(C.WAKE_MODE_NETWORK);   // keep the connection alive when the screen is off
         player.setVideoFrameMetadataListener(frameWatcher);
         player.addAnalyticsListener(new AnalyticsListener() {
             @Override public void onDroppedVideoFrames(EventTime t, int n, long ms) { dropped += n; }
             @Override public void onVideoDecoderInitialized(EventTime t, String name, long a1, long a2) { decoderName = name; }
+            @Override public void onTracksChanged(EventTime t, androidx.media3.common.Tracks tr) {
+                try {
+                    androidx.media3.exoplayer.trackselection.MappingTrackSelector.MappedTrackInfo mi = ((DefaultTrackSelector) player.getTrackSelector()).getCurrentMappedTrackInfo();
+                    boolean any = false;
+                    if (mi != null) for (int r = 0; r < mi.getRendererCount(); r++) if (mi.getRendererType(r) == C.TRACK_TYPE_VIDEO) {
+                        androidx.media3.common.TrackGroupArray g = mi.getTrackGroups(r);
+                        for (int i = 0; i < g.length && !any; i++) for (int k = 0; k < g.get(i).length; k++)
+                            if (androidx.media3.exoplayer.RendererCapabilities.getTunnelingSupport(mi.getCapabilities(r, i, k)) == androidx.media3.exoplayer.RendererCapabilities.TUNNELING_SUPPORTED) { any = true; break; }
+                    }
+                    tunnelSupported = any;
+                } catch (Exception ignored) { }
+            }
         });
         view.setPlayer(player);
         player.addListener(new Player.Listener() {
@@ -840,6 +854,41 @@ public class NativePlayerPlugin extends Plugin {
         getActivity().runOnUiThread(() -> { audioSync = ms; syncProc.setOffsetMs(ms); call.resolve(); });
     }
 
+    // ---------------- TV hardware sync (tunneled playback) ----------------
+    // The TV's own video hardware keeps picture and sound in step and shows each frame itself,
+    // instead of the app timing every frame. Much smoother on many Android TVs. Only used when
+    // the TV supports it; otherwise playback carries on as normal.
+    private boolean tunnelOn() {
+        android.content.SharedPreferences p = getContext().getSharedPreferences("iv", 0);
+        return p.contains("tunnel") ? p.getBoolean("tunnel", false) : isTv();
+    }
+
+    private void applyTunnel() {
+        if (player == null || Build.VERSION.SDK_INT < 21) return;
+        try {
+            DefaultTrackSelector ts = (DefaultTrackSelector) player.getTrackSelector();
+            if (ts != null) ts.setParameters(ts.buildUponParameters().setTunnelingEnabled(tunnelOn()));
+        } catch (Exception ignored) { }
+    }
+
+    private boolean tunnelActive() {
+        try { return player != null && player.getVideoFormat() != null && ((DefaultTrackSelector) player.getTrackSelector()).getParameters().tunnelingEnabled && !decoderName.isEmpty() && tunnelSupported; }
+        catch (Exception e) { return false; }
+    }
+    private boolean tunnelSupported = false;
+
+    @PluginMethod
+    public void setTunnel(PluginCall call) {
+        final boolean on = call.getBoolean("on", false);
+        getContext().getSharedPreferences("iv", 0).edit().putBoolean("tunnel", on).apply();
+        getActivity().runOnUiThread(() -> { applyTunnel(); call.resolve(); });
+    }
+
+    @PluginMethod
+    public void getTunnel(PluginCall call) {
+        JSObject r = new JSObject(); r.put("on", tunnelOn()); r.put("tv", isTv()); call.resolve(r);
+    }
+
     @PluginMethod
     public void setPassthrough(PluginCall call) {
         boolean on = call.getBoolean("on", false);
@@ -949,6 +998,7 @@ public class NativePlayerPlugin extends Plugin {
             if (Build.VERSION.SDK_INT >= 23) b.append("\nScreen: ").append(Math.round(getActivity().getWindowManager().getDefaultDisplay().getMode().getRefreshRate() * 100) / 100.0).append(" Hz");
         } catch (Exception ignored) { }
         if (!decoderName.isEmpty()) b.append("\nDecoder: ").append(decoderName);
+        b.append("\nTV hardware sync: ").append(!tunnelOn() ? "off" : (tunnelActive() ? "on" : "not supported by this TV/channel"));
         Format af = player.getAudioFormat();
         if (af != null) b.append("\nAudio: ").append(af.sampleMimeType == null ? "?" : af.sampleMimeType.replace("audio/", "")).append(passthrough ? " (to soundbar)" : " (decoded here)").append(", sync ").append(syncLabel(audioSync));
         stats.setText(b.toString());

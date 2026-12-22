@@ -1474,6 +1474,7 @@ ${isM3U() ? '' : `<div class="row"><span>Status</span><span>${esc(ui.status || '
     ${IS_NATIVE || DESK ? `<div class="row"><span>Rewind live TV</span><span>${[[0,'Off'],[15,'15 min'],[30,'30 min'],[60,'60 min']].map(r => `<button class="tog f ${(S.prefs.rewind == null ? 0 : S.prefs.rewind) === r[0] ? 'on' : ''}" data-rw="${r[0]}">${r[1]}</button>`).join(' ')}</span></div>
     <details class="help"><summary class="f">How rewind works</summary><p>While you watch a live channel, IslandView keeps the last few minutes on your device, so you can pause, rewind 10 seconds at a time with ⟲, drag back along the bar, or skip forward with ⟳. ● Live jumps back to what's on now (on Android, it's in full screen or under Back to live in the options). On Windows, the , and . keys also rewind and skip. The picture runs a few seconds behind the provider. The buffer uses one connection, the same as normal watching, and is cleared when you change channel or stop. Longer rewind uses more storage: about 1 GB for 30 minutes of an HD channel. If a channel can't be kept, it plays normally without rewind.</p></details>` : ''}
     ${IS_NATIVE ? `<div class="row"><span>Audio sync<br><small class="sub" id="syncTxt" style="margin:0">${syncText()}</small></span><span><button class="btn alt f" id="syncE">− Earlier</button><button class="btn alt f" id="sync0">Reset</button><button class="btn alt f" id="syncL">Later +</button></span></div>
+    ${NP ? `<div class="row"><span>TV hardware sync (smoother picture)</span><button class="tog f ${tunnelPref()?'on':''}" id="sTun">${tunnelPref()?'On':'Off'}</button></div>` : ''}
     <div class="row"><span>Send surround sound to soundbar</span><button class="tog f ${S.prefs.passthrough?'on':''}" id="sPass">${S.prefs.passthrough?'On':'Off'}</button></div>
     <details class="help"><summary class="f">Fixing sound that's out of step with the picture</summary><p>Start a channel in half screen, come here, and press Later + if you see lips move before you hear the words, or − Earlier if you hear the words first. Each press moves the sound 50 ms and works straight away. In full screen, Options → Audio sync does the same. With Send surround sound to soundbar off, IslandView decodes the sound itself, which keeps sync steadier on most TVs; turn it on only if your soundbar needs the original surround signal (applies after you close and reopen the player). Sound modes such as Cinema and Surround can add a small delay on some TVs: try Normal if sync drifts.</p></details>
     <div class="row"><span>Match TV refresh rate</span><button class="tog f ${S.prefs.matchRate!==false?'on':''}" id="sRate">${S.prefs.matchRate!==false?'On':'Off'}</button></div>
@@ -1506,6 +1507,7 @@ ${isM3U() ? '' : `<div class="row"><span>Status</span><span>${esc(ui.status || '
   C.querySelectorAll('[data-rw]').forEach(b => b.onclick = () => { S.prefs.rewind = +b.dataset.rw; savePrefs(); renderSettings(); toast('Applies from the next channel you open'); });
   const nudge = ms => { S.prefs.audioSync = ms === null ? 0 : Math.max(-1000, Math.min(1000, (S.prefs.audioSync || 0) + ms)); savePrefs(); if(NP && P) NP.setAudioSync({ms: S.prefs.audioSync}).catch(()=>{}); $('#syncTxt').textContent = syncText(); };
   if($('#syncE')){ $('#syncE').onclick = () => nudge(-50); $('#syncL').onclick = () => nudge(50); $('#sync0').onclick = () => nudge(null); }
+  if($('#sTun')) $('#sTun').onclick = () => { S.prefs.tunnel = !tunnelPref(); savePrefs(); if(NP) NP.setTunnel({on: S.prefs.tunnel}).catch(()=>{}); renderSettings(); toast('Close the player and start the channel again for this to apply'); };
   if($('#sPass')) $('#sPass').onclick = () => { S.prefs.passthrough = !S.prefs.passthrough; savePrefs(); if(NP) NP.setPassthrough({on: S.prefs.passthrough}).catch(()=>{}); renderSettings(); toast('Close the player and start the channel again for this to apply'); };
   if($('#sRate')) $('#sRate').onclick = () => { S.prefs.matchRate = S.prefs.matchRate === false; savePrefs(); renderSettings(); toast('Applies from the next channel you open'); };
   if($('#sStats')) $('#sStats').onclick = () => { S.prefs.stats = !S.prefs.stats; savePrefs(); renderSettings(); toast('Applies from the next channel you open. In full screen, Options → Playback info turns it on or off straight away.'); };
@@ -1534,6 +1536,9 @@ ${isM3U() ? '' : `<div class="row"><span>Status</span><span>${esc(ui.status || '
 }
 
 /* ================= PLAYER ================= */
+let tunnelDefault = false;
+if(NP && NP.getTunnel) NP.getTunnel().then(r => { tunnelDefault = !!(r && r.tv); }).catch(() => {});
+function tunnelPref(){ return S.prefs.tunnel === undefined ? tunnelDefault : !!S.prefs.tunnel; }
 let P = null, hls = null, ts = null, osdTimer = null, stallTimer = null;
 function destroyEngines(){
   if(hls){ try{ hls.destroy(); }catch(e){} hls = null; }
