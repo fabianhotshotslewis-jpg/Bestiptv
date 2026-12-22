@@ -57,7 +57,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { path: out, merge-multiple: true }
       - name: Version file for the app's update check
-        run: echo '{"build": ${{ github.run_number }}}' > out/version.json
+        run: |
+          echo "{\"build\":${{ github.run_number }}}" > out/version.json
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
