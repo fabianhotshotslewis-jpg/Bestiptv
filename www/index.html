@@ -422,7 +422,8 @@ body.tv #rail,body.tv #rail:hover,body.tv #rail:focus-within{background:var(--pa
 body.tv .btn.alt,body.tv #search,body.tv #chInfo,body.tv .box,body.tv .ep{background:var(--panel2)}
 body.tv #hero .hbg.blur,body.tv .dHero.blur::before{filter:none;opacity:.35}
 body.tv #hero .hbg{transition:none;transform:none}
-body.tv .card,body.tv .chc,body.tv #rail,body.tv #rail .lbl,body.tv #rail .wm,body.tv body.docked #dock,body.tv body.docked #main{transition:none!important}
+body.tv *,body.tv *::before,body.tv *::after{transition:none!important;animation:none!important}
+body.tv img{image-rendering:auto}
 body.tv .card .pos,body.tv .chc .tileArt,body.tv #hero .hart,body.tv #hero .hpost{box-shadow:none}
 </style>
 </head>
@@ -556,6 +557,7 @@ const S = {
 if(!S.prefs.fmtSet) S.prefs.format = IS_NATIVE ? 'ts' : 'm3u8';
 // Rewind is now off unless switched on: channels play straight from the provider (smoothest on TVs)
 if(!S.prefs.rewindV2){ S.prefs.rewind = 0; S.prefs.rewindV2 = true; store.set('prefs', S.prefs); }
+if(kbMode && !S.prefs.tvShrinkV1){ S.prefs.autoShrink = false; S.prefs.tvShrinkV1 = true; store.set('prefs', S.prefs); }
 const LOGO_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"> <defs> <linearGradient id="ivSky" x1="0" y1="0" x2="0" y2="1"> <stop offset="0" stop-color="#ff7a1a"/><stop offset="0.55" stop-color="#ffb23e"/><stop offset="1" stop-color="#ffd36b"/> </linearGradient> <linearGradient id="ivSea" x1="0" y1="0" x2="1" y2="1"> <stop offset="0" stop-color="#0fb8d6"/><stop offset="1" stop-color="#0a6fb5"/> </linearGradient> <clipPath id="ivClip"><rect x="4" y="4" width="120" height="120" rx="30"/></clipPath> </defs> <g clip-path="url(#ivClip)"> <rect x="0" y="0" width="128" height="128" fill="url(#ivSky)"/> <circle cx="92" cy="40" r="15" fill="#fff6d8"/> <path d="M0 84 C 20 74, 36 74, 56 84 S 92 94, 128 82 L128 128 L0 128 Z" fill="url(#ivSea)"/> <path d="M0 98 C 22 90, 40 90, 62 98 S 100 106, 128 96" fill="none" stroke="#bff3ff" stroke-width="4" stroke-linecap="round" opacity=".9"/> </g> <path d="M44 34 L44 82 L84 58 Z" fill="#ffffff" stroke="#ffffff" stroke-width="6" stroke-linejoin="round"/> </svg>';
 document.querySelectorAll('.logoMark').forEach((el, i) => el.innerHTML = LOGO_SVG.replace(/ivSky|ivSea|ivClip/g, m => m + i));   // own colour ids per copy
 const saveFav = () => store.set('fav', S.fav);
@@ -577,7 +579,7 @@ const hm = ts => { const d = new Date(ts*1000); return pad(d.getHours())+':'+pad
 const fmtT = s => { s = Math.max(0, Math.floor(s||0)); const h = Math.floor(s/3600), m = Math.floor(s%3600/60), x = s%60; return (h? h+':'+pad(m) : m)+':'+pad(x); };
 const nowTs = () => Date.now()/1000;
 function toast(msg, ms){ const t = $('#toast'); t.textContent = msg; t.classList.remove('hide'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.add('hide'), ms||2600); }
-function img(src, cls){ return src ? `<img class="${cls||''}" loading="lazy" src="${esc(src)}" onerror="this.style.visibility='hidden'">` : `<div class="${cls||''} ph"></div>`; }
+function img(src, cls){ return src ? `<img class="${cls||''}" loading="lazy" decoding="async" src="${esc(src)}" onerror="this.style.visibility='hidden'">` : `<div class="${cls||''} ph"></div>`; }
 
 /* ================= Xtream API ================= */
 function base(){ return S.cfg.server.replace(/\/+$/, ''); }
@@ -908,6 +910,7 @@ function go(v, opts){
   $('#search').classList.toggle('hide', !['live','guide','movies','series'].includes(v));
   $('#search').placeholder = v === 'live' || v === 'guide' ? 'Search channel' : v === 'movies' ? 'Search movies' : v === 'series' ? 'Search series' : 'Search…';
   render(opts);
+  relayout();
 }
 function push(fn){ S.stack.push(fn); fn(); }
 function back(){
@@ -1723,6 +1726,10 @@ function setDock(on){
   if(on) renderDockInfo(); else $('#dockInfo').innerHTML = '';
 }
 function dockRect(){ const r = $('#dockVideo').getBoundingClientRect(); return {x: r.left, y: r.top, w: r.width, h: r.height}; }
+let relayoutQ = false;
+function relayout(){ if(relayoutQ || !P || P.full) return; relayoutQ = true; requestAnimationFrame(() => { relayoutQ = false; if(P && !P.full) layoutPlayer(); }); }
+function watchLayout(){ if(!window.ResizeObserver) return; const ro = new ResizeObserver(relayout); ['#dockVideo', '#top', '#dock'].forEach(q => { const e = $(q); if(e) ro.observe(e); }); }
+if(document.readyState === 'complete') watchLayout(); else addEventListener('load', watchLayout);
 function layoutPlayer(){
   if(!P) return;
   if(NP){ if(!P.full) NP.setRect({rect: dockRect()}).catch(()=>{}); return; }
