@@ -479,6 +479,17 @@ public class NativePlayerPlugin extends Plugin {
                         .setEnableAudioTrackPlaybackParams(playbackParams)
                         .build();
             }
+            @Override
+            protected void buildVideoRenderers(Context c, int mode, androidx.media3.exoplayer.mediacodec.MediaCodecSelector sel, boolean fallback,
+                    android.os.Handler h, androidx.media3.exoplayer.video.VideoRendererEventListener l, long joinMs, java.util.ArrayList<androidx.media3.exoplayer.Renderer> out) {
+                super.buildVideoRenderers(c, mode, sel, fallback, h, l, joinMs, out);
+                for (int i = 0; i < out.size(); i++) if (out.get(i) instanceof androidx.media3.exoplayer.video.MediaCodecVideoRenderer) {
+                    out.set(i, new SteadyVideoRenderer(new androidx.media3.exoplayer.video.MediaCodecVideoRenderer.Builder(c)
+                            .setCodecAdapterFactory(getCodecAdapterFactory()).setMediaCodecSelector(sel).setAllowedJoiningTimeMs(joinMs)
+                            .setEnableDecoderFallback(fallback).setEventHandler(h).setEventListener(l).setMaxDroppedFramesToNotify(50)));
+                    break;
+                }
+            }
         }.setEnableDecoderFallback(true);
         player = new ExoPlayer.Builder(a, renderers)
                 .setLoadControl(load)
@@ -646,7 +657,7 @@ public class NativePlayerPlugin extends Plugin {
         if (player != null) player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().clearOverridesOfType(C.TRACK_TYPE_VIDEO).build());
         triedAlt = false;
         retries = 0;
-        fpsCount = 0; fpsLastUs = -1; fpsPosted = false; measuredFps = 0; dropped = 0; playedOnce = false; reconnects = 0;
+        fpsCount = 0; fpsLastUs = -1; fpsPosted = false; measuredFps = 0; dropped = 0; SteadyVideoRenderer.lateShown = 0; SteadyVideoRenderer.lateSumUs = 0; playedOnce = false; reconnects = 0;
         prepare(it.optString("url"), startMs);
         String sub = it.optString("sub", "");
         nowTitle = it.optString("title", "IslandView");
@@ -998,6 +1009,7 @@ public class NativePlayerPlugin extends Plugin {
             if (Build.VERSION.SDK_INT >= 23) b.append("\nScreen: ").append(Math.round(getActivity().getWindowManager().getDefaultDisplay().getMode().getRefreshRate() * 100) / 100.0).append(" Hz");
         } catch (Exception ignored) { }
         if (!decoderName.isEmpty()) b.append("\nDecoder: ").append(decoderName);
+        b.append("\nLate frames shown: ").append(SteadyVideoRenderer.lateShown).append(" (avg ").append(SteadyVideoRenderer.avgLateMs()).append(" ms late)");
         b.append("\nTV hardware sync: ").append(!tunnelOn() ? "off" : (tunnelActive() ? "on" : "not supported by this TV/channel"));
         Format af = player.getAudioFormat();
         if (af != null) b.append("\nAudio: ").append(af.sampleMimeType == null ? "?" : af.sampleMimeType.replace("audio/", "")).append(passthrough ? " (to soundbar)" : " (decoded here)").append(", sync ").append(syncLabel(audioSync));
