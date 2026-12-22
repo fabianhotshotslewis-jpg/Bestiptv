@@ -2123,11 +2123,8 @@ if(NP && CAP.Plugins.AppUpdater){
 async function checkUpdate(manual){
   if(!APP_BUILD || !(NP || DESK)){ if(manual) toast('Update checks work in the installed app'); return; }
   try{
-    const r = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, {headers: {Accept: 'application/vnd.github+json'}});
-    if(!r.ok) throw new Error(r.status);
-    const d = await r.json(), n = +((String(d.tag_name).match(/\d+/) || [0])[0]);
-    const want = NP ? /Android\.apk$/i : (DESK.isPortable ? /Portable.*\.exe$/i : /Setup.*\.exe$/i);
-    const a = (d.assets || []).find(x => want.test(x.name));
+    const latest = await latestBuild();
+    const n = latest.build, a = latest.asset;
     if(n > APP_BUILD && a){
       upd = {build: n, url: a.browser_download_url, name: a.name};
       $('#updT').textContent = `A new version of IslandView is ready (build ${n}).`;
@@ -2135,7 +2132,44 @@ async function checkUpdate(manual){
       return;
     }
     if(manual) toast(`You have the latest version (build ${APP_BUILD}).`);
-  }catch(e){ if(manual) toast("Couldn't check for updates right now. If the GitHub repo is private, updates must be downloaded from GitHub."); }
+  }catch(e){
+    if(!manual) return;
+    const m = String(e && e.message || e);
+    toast(/403|429|rate/i.test(m) ? 'GitHub is limiting update checks from your internet connection right now. Try again in about an hour.'
+      : /Failed to fetch|network|resolve|timeout|SSL|certificate/i.test(m) ? "Couldn't reach GitHub. Check the internet connection, and that the date and time on this device are correct."
+      : "Couldn't check for updates right now (" + m + '). Try again later.', 8000);
+  }
+}
+// Newest build: GitHub's release info first, then the release's own version file
+// (works even when GitHub limits the release info for your connection)
+async function latestBuild(){
+  const want = NP ? /Android\.apk$/i : (DESK.isPortable ? /Portable.*\.exe$/i : /Setup.*\.exe$/i);
+  let firstErr;
+  try{
+    const api = `https://api.github.com/repos/${REPO}/releases/latest`;
+    let d;
+    try{
+      const r = await fetch(api, {headers: {Accept: 'application/vnd.github+json'}});
+      if(!r.ok) throw new Error('Server replied ' + r.status);
+      d = await r.json();
+    }catch(e){ firstErr = e; d = JSON.parse(await getTextNative(api)); }
+    return {build: +((String(d.tag_name).match(/\d+/) || [0])[0]), asset: (d.assets || []).find(x => want.test(x.name))};
+  }catch(e){ firstErr = firstErr || e; }
+  try{
+    const v = JSON.parse(await getTextNative(`https://github.com/${REPO}/releases/latest/download/version.json?t=${Date.now()}`));
+    const n = +v.build, dl = `https://github.com/${REPO}/releases/download/build-${n}/`;
+    const name = NP ? 'IslandView-Android.apk' : `IslandView-${DESK.isPortable ? 'Portable' : 'Setup'}-1.4.${n}.exe`;
+    return {build: n, asset: {name, browser_download_url: dl + name}};
+  }catch(e){ throw firstErr || e; }
+}
+async function getTextNative(url){
+  if(DESK && DESK.getText) return await DESK.getText(url);
+  if(FF){
+    const name = 'upd_' + (url.length % 97) + '.json';
+    const r = await FF.toFile({url, name});
+    return await (await fetch(CAP.convertFileSrc('file://' + r.path))).text();
+  }
+  const r = await fetch(url); if(!r.ok) throw new Error('Server replied ' + r.status); return await r.text();
 }
 async function installUpdate(){
   if(!upd || updBusy) return;

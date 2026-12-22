@@ -119,6 +119,12 @@ ipcMain.handle('update-install', async (e, { url, name }) => {
 // Don't let the display sleep while something is playing
 const { powerSaveBlocker } = require('electron');
 let awakeId = null;
+ipcMain.handle('get-text', async (e, url) => {   // update check without browser limits
+  const { net } = require('electron');
+  const r = await net.fetch(url, { headers: { 'User-Agent': 'IslandView' } });
+  if (!r.ok) throw new Error('Server replied ' + r.status);
+  return await r.text();
+});
 ipcMain.handle('keep-awake', async (e, on) => {
   if(on && awakeId === null) awakeId = powerSaveBlocker.start('prevent-display-sleep');
   if(!on && awakeId !== null){ powerSaveBlocker.stop(awakeId); awakeId = null; }
