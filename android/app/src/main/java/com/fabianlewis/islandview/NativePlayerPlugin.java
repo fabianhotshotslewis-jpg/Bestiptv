@@ -920,9 +920,22 @@ public class NativePlayerPlugin extends Plugin {
         return (mp != null && sysUrl != null) || (player != null && player.isPlaying());
     }
 
+    // The TV's player treats an MPEG-TS live stream like a file and asks for parts of it again, so the
+    // provider resends the same seconds (sound repeating, jumping back and forth). It handles HLS live
+    // streams properly, so Xtream live channels go to it as HLS. If HLS won't open, MPEG-TS is tried.
+    private final java.util.HashSet<String> sysTsOnly = new java.util.HashSet<>();
+    private String sysOrig;
+
+    private static String asHls(String url) {
+        if (url.matches("(?i)^https?://.+/live/[^/]+/[^/]+/[^/?]+\\.ts(\\?.*)?$")) return url.replaceFirst("(?i)\\.ts(\\?|$)", ".m3u8$1");
+        return url;
+    }
+
     private void playSystem(String url) {
         if (player != null) player.stop();
         stopSystem();
+        sysOrig = url;
+        if (!sysTsOnly.contains(url)) url = asHls(url);
         sysUrl = url; sysW = 0; sysH = 0;
         if (sysView == null) {
             sysView = new android.view.SurfaceView(getActivity());
@@ -996,10 +1009,18 @@ public class NativePlayerPlugin extends Plugin {
     private void sysReconnect(String url) {
         if (sysUrl == null || !url.equals(sysUrl)) return;
         releaseMp();
+        if (!playedOnce && sysRetries >= 1 && sysOrig != null && !url.equals(sysOrig) && !sysTsOnly.contains(sysOrig)) {   // HLS wouldn't open: try MPEG-TS
+            sysTsOnly.add(sysOrig);
+            sysRetries = 0;
+            String o = sysOrig;
+            handler.post(() -> playSystem(o));
+            return;
+        }
         if (!playedOnce && sysRetries >= 2) {   // the TV's player can't open this channel: use the IslandView player for it
-            sysFailed.add(url);
+            String o = sysOrig != null ? sysOrig : url;
+            sysFailed.add(o);
             showBanner("Using the IslandView player for this channel", 3000);
-            prepareDirect(url, 0);
+            prepareDirect(o, 0);
             return;
         }
         if (sysRetries >= 30) {
@@ -1187,7 +1208,7 @@ public class NativePlayerPlugin extends Plugin {
         if (stats == null || player == null || !showStats) return;
         StringBuilder b = new StringBuilder();
         if (sysUrl != null) {
-            b.append("Player: TV's built-in player");
+            b.append("Player: TV's built-in player (").append(sysUrl.contains(".m3u8") ? "HLS" : "MPEG-TS").append(")");
             if (sysW > 0) b.append("\n").append(sysW).append("×").append(sysH);
             b.append("\nReconnects: ").append(reconnects);
             try { if (Build.VERSION.SDK_INT >= 23) b.append("\nScreen: ").append(Math.round(getActivity().getWindowManager().getDefaultDisplay().getMode().getRefreshRate() * 100) / 100.0).append(" Hz"); } catch (Exception ignored) { }
