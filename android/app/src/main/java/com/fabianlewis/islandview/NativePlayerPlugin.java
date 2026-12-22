@@ -497,7 +497,7 @@ public class NativePlayerPlugin extends Plugin {
                     androidx.media3.exoplayer.trackselection.MappingTrackSelector.MappedTrackInfo mi = ((DefaultTrackSelector) player.getTrackSelector()).getCurrentMappedTrackInfo();
                     boolean any = false;
                     if (mi != null) for (int r = 0; r < mi.getRendererCount(); r++) if (mi.getRendererType(r) == C.TRACK_TYPE_VIDEO) {
-                        androidx.media3.common.TrackGroupArray g = mi.getTrackGroups(r);
+                        androidx.media3.exoplayer.source.TrackGroupArray g = mi.getTrackGroups(r);
                         for (int i = 0; i < g.length && !any; i++) for (int k = 0; k < g.get(i).length; k++)
                             if (androidx.media3.exoplayer.RendererCapabilities.getTunnelingSupport(mi.getCapabilities(r, i, k)) == androidx.media3.exoplayer.RendererCapabilities.TUNNELING_SUPPORTED) { any = true; break; }
                     }
