@@ -337,7 +337,7 @@ public class NativePlayerPlugin extends Plugin {
 
     private boolean enterPip(boolean force) {
         Activity a = getActivity();
-        if (player == null || (!force && !player.isPlaying()) || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false;
+        if (player == null || (!force && !playingNow()) || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false;
         if (!a.getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return false;
         try {
             inPip = true;
@@ -358,7 +358,7 @@ public class NativePlayerPlugin extends Plugin {
 
     private void updateAutoPip() {
         if (Build.VERSION.SDK_INT < 31) return;
-        try { getActivity().setPictureInPictureParams(pipParams(player != null && player.isPlaying())); } catch (Exception ignored) { }
+        try { getActivity().setPictureInPictureParams(pipParams(playingNow())); } catch (Exception ignored) { }
     }
 
     public void onPipChanged(boolean pip) {
@@ -372,6 +372,7 @@ public class NativePlayerPlugin extends Plugin {
         super.handleOnPause();
         boolean pip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && getActivity().isInPictureInPictureMode();
         if (player != null && !pip && !inPip && !background) player.pause();
+        if (mp != null && !pip && !inPip && !background) { try { mp.pause(); } catch (Exception ignored) { } }
     }
 
     @Override
@@ -382,7 +383,19 @@ public class NativePlayerPlugin extends Plugin {
             stopFromNotification();
             return;
         }
-        if (!background) player.pause();   // otherwise keep playing with the screen off
+        if (!background) {   // otherwise keep playing with the screen off
+            player.pause();
+            if (sysUrl != null) releaseMp();   // live TV: reconnect fresh when you come back
+        }
+    }
+
+    @Override
+    protected void handleOnResume() {
+        super.handleOnResume();
+        if (sysUrl != null && sysView != null) {
+            if (mp == null) startSystem();
+            else { try { if (!mp.isPlaying()) mp.start(); } catch (Exception ignored) { } }
+        }
     }
 
     @Override
@@ -667,6 +680,7 @@ public class NativePlayerPlugin extends Plugin {
 
     private void prepare(String url, long startMs) {
         stopRec();
+        stopSystem();
         if (live && rewindMin > 0 && !noRewind.contains(url) && url.contains("/live/") && (url.endsWith(".ts") || url.endsWith(".m3u8"))) {
             startRec(url);
             return;
@@ -746,6 +760,8 @@ public class NativePlayerPlugin extends Plugin {
     }
 
     private void prepareDirect(String url, long startMs) {
+        if (live && useSystem() && !sysFailed.contains(url) && !url.startsWith("file:")) { playSystem(url); return; }
+        stopSystem();
         MediaItem.Builder mb = new MediaItem.Builder().setUri(url);
         if (live) {
             // sit further back from the live edge and never speed up/slow down (that causes sound glitches)
@@ -836,6 +852,8 @@ public class NativePlayerPlugin extends Plugin {
         if (full || side) setFull(false);
         getBridge().getWebView().setVisibility(View.VISIBLE);
         resetDisplayMode();
+        stopSystem();
+        sysView = null;
         releaseFx();
         if (player != null) { player.release(); player = null; }
         updateAutoPip();
@@ -846,6 +864,158 @@ public class NativePlayerPlugin extends Plugin {
         banner = null;
         bar = null;
         stats = null;
+    }
+
+
+    // ---------------- TV's built-in player (live TV) ----------------
+    // Some TV chips (e.g. HiSilicon) play live IPTV badly through the app's own player but smoothly
+    // through the TV maker's built-in player, which is what the TV's own apps use. When chosen,
+    // live channels play through it; movies, series and rewind keep the IslandView player.
+    private android.media.MediaPlayer mp;
+    private android.view.SurfaceView sysView;
+    private String sysUrl;
+    private boolean pendingSys = false;
+    private int sysW = 0, sysH = 0, sysRetries = 0;
+    private final java.util.HashSet<String> sysFailed = new java.util.HashSet<>();
+
+    private boolean useSystem() { return "tv".equals(getContext().getSharedPreferences("iv", 0).getString("engine", "exo")); }
+
+    @PluginMethod
+    public void setEngine(PluginCall call) {
+        final String e = "tv".equals(call.getString("engine")) ? "tv" : "exo";
+        getContext().getSharedPreferences("iv", 0).edit().putString("engine", e).apply();
+        getActivity().runOnUiThread(() -> { sysFailed.clear(); restartCurrent(); call.resolve(); });
+    }
+
+    @PluginMethod
+    public void getEngine(PluginCall call) {
+        JSObject r = new JSObject(); r.put("engine", useSystem() ? "tv" : "exo"); call.resolve(r);
+    }
+
+    private void restartCurrent() {
+        if (box == null || items == null || !live || shifting) return;
+        JSONObject it = items.optJSONObject(index);
+        if (it != null) { retries = 0; sysRetries = 0; prepareDirect(it.optString("url"), 0); }
+    }
+
+    private boolean playingNow() {
+        return (mp != null && sysUrl != null) || (player != null && player.isPlaying());
+    }
+
+    private void playSystem(String url) {
+        if (player != null) player.stop();
+        stopSystem();
+        sysUrl = url; sysW = 0; sysH = 0;
+        if (sysView == null) {
+            sysView = new android.view.SurfaceView(getActivity());
+            box.addView(sysView, 1, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
+            sysView.getHolder().addCallback(new android.view.SurfaceHolder.Callback() {
+                @Override public void surfaceCreated(android.view.SurfaceHolder h) {
+                    if (mp != null) { try { mp.setDisplay(h); } catch (Exception ignored) { } }
+                    else if (pendingSys) startSystem();
+                }
+                @Override public void surfaceChanged(android.view.SurfaceHolder h, int f, int w, int hh) { }
+                @Override public void surfaceDestroyed(android.view.SurfaceHolder h) {
+                    if (mp != null) { try { mp.setDisplay(null); } catch (Exception ignored) { } }
+                }
+            });
+            box.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> { if (mp != null && (r - l != or - ol || b - t != ob - ot)) handler.post(this::applyAspect); });
+        }
+        View vs = view.getVideoSurfaceView();
+        if (vs != null) vs.setVisibility(View.GONE);
+        sysView.setVisibility(View.VISIBLE);
+        android.view.Surface sf = sysView.getHolder().getSurface();
+        if (sf != null && sf.isValid()) startSystem(); else pendingSys = true;
+    }
+
+    private void startSystem() {
+        pendingSys = false;
+        final String url = sysUrl;
+        if (url == null || sysView == null) return;
+        try {
+            mp = new android.media.MediaPlayer();
+            mp.setAudioAttributes(new android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MOVIE).build());
+            java.util.HashMap<String, String> hdr = new java.util.HashMap<>();
+            hdr.put("User-Agent", "IslandView/1.0 (Linux; Android)");
+            mp.setDataSource(getContext(), android.net.Uri.parse(url), hdr);
+            mp.setDisplay(sysView.getHolder());
+            mp.setScreenOnWhilePlaying(true);
+            final android.media.MediaPlayer me = mp;
+            mp.setOnPreparedListener(m -> handler.post(() -> {
+                if (mp != me) return;
+                playedOnce = true;
+                sysRetries = 0;
+                m.start();
+                fxSession = 0;
+                applySound();
+                updateAutoPip();
+            }));
+            mp.setOnVideoSizeChangedListener((m, w, h) -> handler.post(() -> { if (mp != me) return; sysW = w; sysH = h; applyAspect(); }));
+            mp.setOnErrorListener((m, what, extra) -> { handler.post(() -> { if (mp == me) sysReconnect(url); }); return true; });
+            mp.setOnCompletionListener(m -> handler.post(() -> { if (mp == me) sysReconnect(url); }));
+            mp.setOnInfoListener((m, what, extra) -> {
+                if (what == android.media.MediaPlayer.MEDIA_INFO_BUFFERING_START) handler.post(() -> showBanner("Buffering…", 0));
+                else if (what == android.media.MediaPlayer.MEDIA_INFO_BUFFERING_END || what == android.media.MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) handler.post(() -> { if (banner != null && "Buffering…".contentEquals(banner.getText())) banner.setVisibility(View.GONE); });
+                return false;
+            });
+            mp.prepareAsync();
+        } catch (Exception e) {
+            handler.post(() -> sysReconnect(url));
+        }
+    }
+
+    private void releaseMp() {
+        if (mp == null) return;
+        android.media.MediaPlayer m = mp;
+        mp = null;
+        releaseFx();
+        try { m.reset(); } catch (Exception ignored) { }
+        try { m.release(); } catch (Exception ignored) { }
+    }
+
+    private void sysReconnect(String url) {
+        if (sysUrl == null || !url.equals(sysUrl)) return;
+        releaseMp();
+        if (!playedOnce && sysRetries >= 2) {   // the TV's player can't open this channel: use the IslandView player for it
+            sysFailed.add(url);
+            showBanner("Using the IslandView player for this channel", 3000);
+            prepareDirect(url, 0);
+            return;
+        }
+        if (sysRetries >= 30) {
+            showBanner("This stream won't play right now.", 0);
+            JSObject d = new JSObject(); d.put("message", "TV player error"); notifyListeners("error", d);
+            return;
+        }
+        sysRetries++;
+        reconnects++;
+        if (sysRetries >= 2) showBanner("Reconnecting…", 2500);
+        handler.postDelayed(() -> { if (url.equals(sysUrl) && mp == null && sysView != null) startSystem(); }, Math.min(5000, 1000L * sysRetries));
+    }
+
+    private void stopSystem() {
+        sysUrl = null;
+        pendingSys = false;
+        releaseMp();
+        if (sysView != null) sysView.setVisibility(View.GONE);
+        if (view != null) { View vs = view.getVideoSurfaceView(); if (vs != null) vs.setVisibility(View.VISIBLE); }
+    }
+
+    private void layoutSystemVideo() {
+        if (sysView == null || box == null) return;
+        int bw = box.getWidth(), bh = box.getHeight();
+        if (bw <= 0 || bh <= 0) return;
+        float r = "169".equals(aspect) ? 16f / 9f : "43".equals(aspect) ? 4f / 3f : (sysW > 0 && sysH > 0 ? (float) sysW / sysH : 16f / 9f);
+        int w = -1, h = -1;
+        if (!"stretch".equals(aspect)) {
+            boolean wider = (float) bw / bh > r;
+            boolean fill = "fill".equals(aspect);
+            if (wider != fill) { h = bh; w = Math.round(bh * r); } else { w = bw; h = Math.round(bw / r); }
+        }
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(w, h, Gravity.CENTER);
+        sysView.setLayoutParams(lp);
     }
 
     // ---------------- lip sync ----------------
@@ -998,6 +1168,15 @@ public class NativePlayerPlugin extends Plugin {
     private void updateStats() {
         if (stats == null || player == null || !showStats) return;
         StringBuilder b = new StringBuilder();
+        if (sysUrl != null) {
+            b.append("Player: TV's built-in player");
+            if (sysW > 0) b.append("\n").append(sysW).append("×").append(sysH);
+            b.append("\nReconnects: ").append(reconnects);
+            try { if (Build.VERSION.SDK_INT >= 23) b.append("\nScreen: ").append(Math.round(getActivity().getWindowManager().getDefaultDisplay().getMode().getRefreshRate() * 100) / 100.0).append(" Hz"); } catch (Exception ignored) { }
+            stats.setText(b.toString());
+            return;
+        }
+        b.append("Player: IslandView\n");
         Format vf = player.getVideoFormat();
         if (vf != null) b.append(vf.width).append("×").append(vf.height);
         if (measuredFps > 0) b.append("  ").append(Math.round(measuredFps * 100) / 100.0).append(" fps");
@@ -1020,6 +1199,7 @@ public class NativePlayerPlugin extends Plugin {
 
     private void applyAspect() {
         if (view == null) return;
+        if (mp != null || sysUrl != null) layoutSystemVideo();
         AspectRatioFrameLayout frame = view.findViewById(androidx.media3.ui.R.id.exo_content_frame);
         switch (aspect) {
             case "fill": view.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_ZOOM); break;
@@ -1064,6 +1244,7 @@ public class NativePlayerPlugin extends Plugin {
     private void applySound() {
         if (player == null) return;
         int sid = player.getAudioSessionId();
+        if (mp != null) { try { sid = mp.getAudioSessionId(); } catch (Exception e) { return; } }
         if (sid == C.AUDIO_SESSION_ID_UNSET || sid == 0) return;
         Object[] p = SOUNDS[0];
         for (Object[] x : SOUNDS) if (x[0].equals(sound)) p = x;
@@ -1120,8 +1301,9 @@ public class NativePlayerPlugin extends Plugin {
 
     private void showOptions() {
         String info = showStats ? "Hide playback info" : "Show playback info";
+        String eng = useSystem() ? "Switch to IslandView player" : "Switch to TV's built-in player";
         String syncOpt = "Audio sync (" + syncLabel(audioSync) + ")";
-        String[] opts = live ? (shifting ? new String[]{"Back to live", "Channels", syncOpt, "Aspect ratio", "Picture quality", "Sound", "Pop out", info} : new String[]{"Channels", syncOpt, "Aspect ratio", "Picture quality", "Sound", "Pop out", info})
+        String[] opts = live ? (shifting ? new String[]{"Back to live", "Channels", syncOpt, "Aspect ratio", "Picture quality", "Sound", "Pop out", info} : new String[]{"Channels", eng, syncOpt, "Aspect ratio", "Picture quality", "Sound", "Pop out", info})
                 : new String[]{syncOpt, "Aspect ratio", "Picture quality", "Sound", "Pop out", info};
         new AlertDialog.Builder(getActivity()).setTitle("Options").setItems(opts, (d, w) -> {
             String o = opts[w];
@@ -1131,6 +1313,14 @@ public class NativePlayerPlugin extends Plugin {
             else if (o.startsWith("Picture")) qualityDialog();
             else if (o.equals("Sound")) soundDialog();
             else if (o.startsWith("Audio sync")) syncDialog();
+            else if (o.startsWith("Switch to")) {
+                boolean tv = !useSystem();
+                getContext().getSharedPreferences("iv", 0).edit().putString("engine", tv ? "tv" : "exo").apply();
+                sysFailed.clear();
+                restartCurrent();
+                showBanner(tv ? "Playing with the TV's built-in player" : "Playing with the IslandView player", 2500);
+                JSObject p = new JSObject(); p.put("engine", tv ? "tv" : "exo"); notifyListeners("prefs", p);
+            }
             else if (o.endsWith("playback info")) { setStats(!showStats); JSObject p = new JSObject(); p.put("stats", showStats); notifyListeners("prefs", p); }
             else enterPip(true);
         }).show();
