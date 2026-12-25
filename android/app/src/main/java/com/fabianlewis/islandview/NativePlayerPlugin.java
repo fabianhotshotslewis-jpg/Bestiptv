@@ -156,6 +156,19 @@ public class NativePlayerPlugin extends Plugin {
 
     // ---------------- calls from the web app ----------------
 
+    /** Change channel in the open player without rebuilding it (keeps the picture area steady). */
+    @PluginMethod
+    public void playIndex(PluginCall call) {
+        final int i = call.getInt("index", -1);
+        getActivity().runOnUiThread(() -> {
+            if (box == null || items == null || !live || shifting || i < 0 || i >= items.length()) { call.reject("not open"); return; }
+            index = i;
+            sysRetries = 0;
+            load(i, 0);
+            call.resolve();
+        });
+    }
+
     @PluginMethod
     public void open(PluginCall call) {
         JSArray arr = call.getArray("items");
@@ -954,7 +967,7 @@ public class NativePlayerPlugin extends Plugin {
         stopSystem();
         sysOrig = url;
         if (!sysTsOnly.contains(url)) url = asHls(url);
-        sysUrl = url; sysW = 0; sysH = 0;
+        sysUrl = url;   // keep the last picture size until the new channel reports its own
         if (sysView == null) {
             sysView = new android.view.SurfaceView(getActivity());
             box.addView(sysView, 1, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
@@ -1004,7 +1017,7 @@ public class NativePlayerPlugin extends Plugin {
                 applySound();
                 updateAutoPip();
             }));
-            mp.setOnVideoSizeChangedListener((m, w, h) -> handler.post(() -> { if (mp != me) return; sysW = w; sysH = h; applyAspect(); }));
+            mp.setOnVideoSizeChangedListener((m, w, h) -> handler.post(() -> { if (mp != me || w <= 0 || h <= 0) return; sysW = w; sysH = h; applyAspect(); }));
             mp.setOnErrorListener((m, what, extra) -> { handler.post(() -> { if (mp == me) sysReconnect(url); }); return true; });
             mp.setOnCompletionListener(m -> handler.post(() -> { if (mp == me) sysReconnect(url); }));
             mp.setOnInfoListener((m, what, extra) -> {
@@ -1068,6 +1081,7 @@ public class NativePlayerPlugin extends Plugin {
         int bw = box.getWidth(), bh = box.getHeight();
         if (bw <= 0 || bh <= 0) return;
         float r = "169".equals(aspect) ? 16f / 9f : "43".equals(aspect) ? 4f / 3f : (sysW > 0 && sysH > 0 ? (float) sysW / sysH : 16f / 9f);
+        if (Math.abs(r - 16f / 9f) < 0.08f) r = 16f / 9f;   // 1920×1088, 720×576 wide etc.: treat as 16:9 so the picture doesn't jump
         int w = -1, h = -1;
         if (!"stretch".equals(aspect)) {
             boolean wider = (float) bw / bh > r;

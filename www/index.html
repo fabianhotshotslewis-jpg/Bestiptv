@@ -424,6 +424,10 @@ body.tv #hero .hbg.blur,body.tv .dHero.blur::before{filter:none;opacity:.35}
 body.tv #hero .hbg{transition:none;transform:none}
 body.tv *,body.tv *::before,body.tv *::after{transition:none!important;animation:none!important}
 body.tv #pPop,body.tv #dPop{display:none!important}
+body.tv .card{content-visibility:auto;contain-intrinsic-size:auto 260px}
+body.tv #chList > .f,body.tv #cats > .f{content-visibility:auto;contain-intrinsic-size:auto 56px}
+body.tv .strip{contain:layout paint}
+body.tv *{text-shadow:none!important}
 body.tv img{image-rendering:auto}
 body.tv .card .pos,body.tv .chc .tileArt,body.tv #hero .hart,body.tv #hero .hpost{box-shadow:none}
 </style>
@@ -1165,7 +1169,7 @@ async function renderLive(){
     drawChannels();
   }catch(e){ C.innerHTML = loadErr('channels', e); focusFirst(C); }
 }
-const CHUNK = 120;
+const CHUNK = kbMode ? 60 : 120;
 function chRow(s, i){ return `
     <button class="ch f" data-i="${i}">
       <span class="num">${esc(s.num || i+1)}</span>${img(s.stream_icon)}
@@ -1505,7 +1509,7 @@ ${isM3U() ? '' : `<div class="row"><span>Status</span><span>${esc(ui.status || '
     <div id="hideList" class="loading">Loading…</div>
   </div>
   <div class="box"><details class="help"><summary class="f">Remote control & keyboard keys</summary>
-    <p>Arrows move around. OK/Enter selects. Videos start in half screen so you can keep browsing; on wide screens it shrinks while you scroll and grows back when you stop. In full screen, Left or ☰ Channels opens the channel list beside the picture. ⧉ Pop out (phones, tablets and computers) keeps the picture floating over other apps. ⛶ Full screen enlarges the picture; Back returns to half screen, and ✕ Close stops it. Back/Esc goes back. While watching live TV: Up/Down changes channel; on Android, press OK to bring up the bar, then use ⟲ and ⟳ to rewind or skip forward. While watching a movie: Left/Right skips 10 seconds, OK pauses.</p></details></div>`;
+    <p>Arrows move around. OK/Enter selects. Videos start in half screen so you can keep browsing; on wide screens it shrinks while you scroll and grows back when you stop. In full screen, Left or ☰ Channels opens the channel list beside the picture. ⧉ Pop out (phones, tablets and computers) keeps the picture floating over other apps. ⛶ Full screen enlarges the picture, and so does pressing OK again on the channel that's already playing; Back returns to half screen, and ✕ Close stops it. Back/Esc goes back. While watching live TV: Up/Down changes channel; on Android, press OK to bring up the bar, then use ⟲ and ⟳ to rewind or skip forward. While watching a movie: Left/Right skips 10 seconds, OK pauses.</p></details></div>`;
   if($('#sExit')) $('#sExit').onclick = confirmExit;
   $('#sOut').onclick = () => { store.set('cfg', null); S.cfg = null; S.data = {}; S.m3u = null; showLogin(); };
   $('#sRefresh').onclick = async () => { if(FF) await FF.clear().catch(() => {}); S.data = {}; S.epg = {}; S.m3u = null; toast('Downloading fresh lists…'); go('live'); };
@@ -1697,6 +1701,7 @@ function closePlayer(){
   if(document.body.classList.contains('popped')){ document.body.classList.remove('popped'); if(DESK && DESK.popOut) DESK.popOut(false); $('#pPop').textContent = '⧉ Pop out'; }
   clearInterval(stallTimer);
   if(DESK && DESK.rewindStop) DESK.rewindStop();
+  npList = null;
   if(NP && p) NP.close().then(r => { if(r && p.key && r.duration > 0){ S.resume[p.key] = {pos: r.position/1000, dur: r.duration/1000, t: Date.now()}; store.set('resume', S.resume); } }).catch(()=>{});
   destroyEngines(); v.pause(); v.removeAttribute('src'); v.load();
   $('#player').classList.add('hide'); $('#player').classList.remove('docked'); $('#player').removeAttribute('style');
@@ -1712,10 +1717,16 @@ function closePlayer(){
 function showOsd(){ $('#osd').classList.remove('off'); clearTimeout(osdTimer); osdTimer = setTimeout(() => { if(P && !$('#vid').paused) $('#osd').classList.add('off'); }, 4500); }
 async function playLive(i){
   const s = liveList[i]; if(!s) return;
+  // pressing OK on the channel that's already playing in the preview: go full screen
+  if(P && P.kind === 'live' && !P.catchup && !P.full && P.stream && String(P.stream.stream_id) === String(s.stream_id)){ goFull(true); return; }
   { const id = String(s.stream_id); S.recent = [id].concat((S.recent || []).filter(x => x !== id)).slice(0, 40); store.set('recent', S.recent); }
-  const e = await shortEpg(s.stream_id, 2), cur = e.find(p => p.start_timestamp <= nowTs() && p.stop_timestamp > nowTs());
   const other = S.prefs.format === 'm3u8' ? 'ts' : 'm3u8';
-  openPlayer({url: liveUrl(s.stream_id), alt: liveUrl(s.stream_id, other), title: s.name, sub: cur ? `Now: ${cur.title} (${hm(cur.start_timestamp)}–${hm(cur.stop_timestamp)})` : '', kind:'live', idx:i, stream: s, favKind:'live', favId: s.stream_id});
+  const o = {url: liveUrl(s.stream_id), alt: liveUrl(s.stream_id, other), title: s.name, sub: '', kind:'live', idx:i, stream: s, favKind:'live', favId: s.stream_id};
+  openPlayer(o);   // start straight away; what's on now fills in when the guide answers
+  shortEpg(s.stream_id, 2).then(e => {
+    const cur = e.find(p => p.start_timestamp <= nowTs() && p.stop_timestamp > nowTs());
+    if(cur && P === o){ o.sub = `Now: ${cur.title} (${hm(cur.start_timestamp)}–${hm(cur.stop_timestamp)})`; if(typeof renderDockInfo === 'function') renderDockInfo(); if(!NP && $('#osdSub')) $('#osdSub').textContent = o.sub; }
+  }).catch(() => {});
 }
 function playCatchup(s, p){
   openPlayer({url: catchupUrl(s.stream_id, p, 'm3u8'), alt: catchupUrl(s.stream_id, p, 'ts'), title: `${s.name} — ${p.title}`, sub: `Catch-up · ${new Date(p.start_timestamp*1000).toLocaleString()}`, kind:'live', catchup:true, favKind:'live', favId: s.stream_id});
@@ -2003,8 +2014,13 @@ async function toggleRec(){
 if(DESK && DESK.onRecordingEnded) DESK.onRecordingEnded(info => { recording = null; updateRecBtn(); toast(info && info.error ? 'Recording stopped: '+info.error : 'Recording finished', 5000); });
 
 /* ---- Android: native ExoPlayer ---- */
+let npList = null;   // the channel list the open native player was given
 async function openNative(o){
   const live = o.kind === 'live' && !o.catchup;
+  if(live && npList && npList === liveList && NP.playIndex){
+    try{ await NP.playIndex({index: o.idx}); return; }catch(e){ /* not open any more: open it fresh below */ }
+  }
+  npList = null;
   // for live TV hand over the whole channel list so Up/Down changes channel in full screen
   let items, index = 0;
   if(live){
@@ -2012,8 +2028,8 @@ async function openNative(o){
     index = o.idx;
   } else items = [{url: o.url, title: o.title, sub: o.sub || '', id: o.key || ''}];
   await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));   // let the half-screen area appear first
-  try{ await NP.open({items, index, live, startPosition: Math.floor((o.start||0)*1000), rect: dockRect(), full: !!o.full, background: S.prefs.bgPlay !== false, side: document.body.classList.contains('side'), aspect: S.prefs.aspect, sound: S.prefs.sound, rewind: S.prefs.rewind == null ? 0 : S.prefs.rewind, matchRate: S.prefs.matchRate !== false, stats: !!S.prefs.stats, audioSync: S.prefs.audioSync || 0}); }
-  catch(e){ toast('Playback problem: '+(e.message || e), 5000); closePlayer(); }
+  try{ npList = live ? liveList : null; await NP.open({items, index, live, startPosition: Math.floor((o.start||0)*1000), rect: dockRect(), full: !!o.full, background: S.prefs.bgPlay !== false, side: document.body.classList.contains('side'), aspect: S.prefs.aspect, sound: S.prefs.sound, rewind: S.prefs.rewind == null ? 0 : S.prefs.rewind, matchRate: S.prefs.matchRate !== false, stats: !!S.prefs.stats, audioSync: S.prefs.audioSync || 0}); }
+  catch(e){ npList = null; toast('Playback problem: '+(e.message || e), 5000); closePlayer(); }
 }
 if(NP){
   NP.addListener('progress', d => { if(P && P.key && d.duration > 0){ S.resume[P.key] = {pos: d.position/1000, dur: d.duration/1000, t: Date.now()}; saveResume(); } });
@@ -2025,7 +2041,7 @@ if(NP){
   NP.addListener('closed', r => {
     if(!P) return;
     if(P.key && r && r.duration > 0){ S.resume[P.key] = {pos: r.position/1000, dur: r.duration/1000, t: Date.now()}; store.set('resume', S.resume); }
-    const keep = NP; P = null; document.body.classList.remove('side', 'shrunk'); setDock(false);
+    const keep = NP; P = null; npList = null; document.body.classList.remove('side', 'shrunk'); setDock(false);
     if(S.view === 'live' && $('#chList')) drawChannels();
   });
   NP.addListener('prefs', d => { if(d.aspect) S.prefs.aspect = d.aspect; if(d.sound) S.prefs.sound = d.sound; if('stats' in d) S.prefs.stats = !!d.stats; if('audioSync' in d) S.prefs.audioSync = d.audioSync; if(d.engine) S.prefs.engine = d.engine; savePrefs(); if(S.view === 'settings') renderSettings(); });
