@@ -911,11 +911,18 @@ const svgI = k => `<svg viewBox="0 0 24 24">${ICONS[k] || ''}</svg>`;
 /* ---- native TV screens: Live TV on Android TVs is drawn by the app itself (TvUiPlugin) ---- */
 const TVUI = IS_NATIVE && CAP.Plugins ? CAP.Plugins.TvUi : null;
 function nativeTvOn(){ return !!(TVUI && kbMode && S.cfg && !isM3U() && S.prefs.nativeTv !== false); }
+// the theme's colours as #rrggbb, for the TV screen drawn by the app itself
+function themeColours(){
+  const cs = getComputedStyle(document.documentElement), out = {};
+  const hex = v => { v = (v || '').trim(); if(/^#[0-9a-f]{3}$/i.test(v)) v = '#' + v.slice(1).split('').map(c => c + c).join(''); return /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : ''; };
+  ['bg','panel','panel2','line','text','muted','accent','accent2','focus','good'].forEach(k => { const h = hex(cs.getPropertyValue('--' + k)); if(h) out[k] = h; });
+  return out;
+}
 function showNativeTv(){
   if(P) closePlayer();
   S.view = 'live';
   document.querySelectorAll('.tab[data-v],#rail .ri').forEach(b => b.classList.toggle('on', b.dataset.v === 'live'));
-  TVUI.show({cfg: {server: S.cfg.server, user: S.cfg.user, pass: S.cfg.pass}, format: S.prefs.format || 'ts',
+  TVUI.show({cfg: {server: S.cfg.server, user: S.cfg.user, pass: S.cfg.pass}, format: S.prefs.format || 'ts', theme: themeColours(),
     catsName: listName('get_live_categories'), streamsName: listName('get_live_streams'),
     fav: S.fav.live, recent: S.recent || [], hidden: (S.hidden && S.hidden.live) || [],
     prefs: {aspect: S.prefs.aspect, sound: S.prefs.sound, bgPlay: S.prefs.bgPlay !== false, rewind: S.prefs.rewind || 0, matchRate: S.prefs.matchRate !== false, stats: !!S.prefs.stats, audioSync: S.prefs.audioSync || 0}

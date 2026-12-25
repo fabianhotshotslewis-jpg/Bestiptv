@@ -69,8 +69,8 @@ import java.util.zip.GZIPInputStream;
 public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
 
     // ---------- colours (solid, readable) ----------
-    static final int BG = 0xFF131A24, PANEL = 0xFF1B2431, ROW_SEL = 0xFF2E3D55, FOCUS = 0xFFFFD24A,
-            FOCUS_TEXT = 0xFF14181F, TEXT = 0xFFFFFFFF, MUTED = 0xFFA9B8CC, PLAYING = 0xFF3DDC97, ACCENT = 0xFFFF8A3D;
+    int BG = 0xFF2B3340, PANEL = 0xFF3A4352, PANEL2 = 0xFF4A5466, LINE = 0xFF5D687C, ROW_SEL = 0xFF4A5466, FOCUS = 0xFFFFFFFF,
+            FOCUS_TEXT = 0xFF111A2B, TEXT = 0xFFFFFFFF, MUTED = 0xFFD3DAE6, PLAYING = 0xFF2ECC71, ACCENT = 0xFFFF5A1F, ACCENT2 = 0xFFFFB347;
 
     static class Cat { String id, name; int count; }
     static class Ch { String id, name, icon, cat; String num; }
@@ -83,7 +83,6 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
     private final ArrayList<Cat> cats = new ArrayList<>();
     private final ArrayList<Ch> all = new ArrayList<>();
     private final HashMap<String, Ch> byId = new HashMap<>();
-    private final HashMap<String, String[]> epgCache = new HashMap<>();
     private final ExecutorService io = Executors.newFixedThreadPool(2);
     private final Handler ui = new Handler(Looper.getMainLooper());
 
@@ -119,6 +118,8 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
         addAll(recent, call.getArray("recent"));
         addAll(hidden, call.getArray("hidden"));
         final JSObject prefs = call.getObject("prefs", new JSObject());
+        final JSObject theme = call.getObject("theme", null);
+        if (theme != null) applyTheme(theme);
         // if the app stopped while this screen was starting last time, fall back to the classic screen
         final android.content.SharedPreferences sp = getContext().getSharedPreferences("iv", 0);
         if (sp.getBoolean("tvuiStarting", false)) {
@@ -171,6 +172,21 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
     @PluginMethod
     public void isShowing(PluginCall call) {
         JSObject r = new JSObject(); r.put("showing", showing); call.resolve(r);
+    }
+
+    private int col(JSObject t, String k, int def) {
+        try { String v = t.optString(k, ""); return v.startsWith("#") && v.length() == 7 ? Color.parseColor(v) : def; } catch (Exception e) { return def; }
+    }
+
+    private static double lum(int c) { return (0.299 * Color.red(c) + 0.587 * Color.green(c) + 0.114 * Color.blue(c)) / 255.0; }
+
+    private void applyTheme(JSObject t) {
+        BG = col(t, "bg", BG); PANEL = col(t, "panel", PANEL); PANEL2 = col(t, "panel2", PANEL2); LINE = col(t, "line", LINE);
+        TEXT = col(t, "text", TEXT); MUTED = col(t, "muted", MUTED); ACCENT = col(t, "accent", ACCENT); ACCENT2 = col(t, "accent2", ACCENT2);
+        FOCUS = col(t, "focus", FOCUS); PLAYING = col(t, "good", PLAYING);
+        ROW_SEL = PANEL2;
+        FOCUS_TEXT = lum(FOCUS) > 0.6 ? 0xFF111A2B : 0xFFFFFFFF;   // readable text on the highlight
+        if (root != null) { ViewGroup pr = (ViewGroup) root.getParent(); if (pr != null) pr.removeView(root); root = null; }   // rebuilt in the new colours
     }
 
     private static void addAll(java.util.Collection<String> to, JSArray a) {
@@ -232,7 +248,7 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
         return s;
     }
 
-    private static ColorStateList textColors(int normal) {
+    private ColorStateList textColors(int normal) {
         return new ColorStateList(new int[][]{{android.R.attr.state_focused}, {}}, new int[]{FOCUS_TEXT, normal});
     }
 
@@ -250,59 +266,68 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
         if (root != null) return;
         android.app.Activity a = getActivity();
         root = new FrameLayout(a);
-        root.setBackgroundColor(BG);
+        root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{PANEL2, BG, BG}));
         root.setClickable(true);
         LinearLayout row = new LinearLayout(a);
         row.setOrientation(LinearLayout.HORIZONTAL);
         root.addView(row, new FrameLayout.LayoutParams(-1, -1));
 
-        // rail
+        // menu
         rail = new LinearLayout(a);
         rail.setOrientation(LinearLayout.VERTICAL);
         rail.setBackgroundColor(PANEL);
-        rail.setPadding(dp(8), dp(18), dp(8), dp(8));
-        TextView logo = text(18, ACCENT, true);
-        logo.setText("IslandView");
-        logo.setPadding(dp(8), 0, 0, dp(16));
-        rail.addView(logo);
-        String[][] items = {{"live", "Live TV"}, {"guide", "TV Guide"}, {"movies", "Movies"}, {"series", "Series"}, {"favs", "Favourites"}, {"search", "Search"}, {"settings", "Settings"}};
+        rail.setPadding(dp(10), dp(16), dp(10), dp(10));
+        LinearLayout brand = new LinearLayout(a);
+        brand.setOrientation(LinearLayout.HORIZONTAL);
+        brand.setGravity(Gravity.CENTER_VERTICAL);
+        brand.setPadding(dp(4), 0, 0, dp(18));
+        ImageView ic = new ImageView(a);
+        ic.setImageResource(R.mipmap.ic_launcher);
+        brand.addView(ic, new LinearLayout.LayoutParams(dp(34), dp(34)));
+        TextView bn = text(16, TEXT, true);
+        bn.setText("IslandView");
+        bn.setPadding(dp(8), 0, 0, 0);
+        brand.addView(bn);
+        rail.addView(brand);
+        String[][] items = {{"live", "▶   Live TV"}, {"guide", "▦   TV Guide"}, {"movies", "▣   Movies"}, {"series", "▤   Series"}, {"favs", "★   Favourites"}, {"search", "⌕   Search"}, {"settings", "≡   Settings"}};
         for (String[] it : items) {
             TextView t = text(15, TEXT, true);
             t.setText(it[1]);
-            t.setTextColor(textColors(it[0].equals("live") ? ACCENT : TEXT));
-            t.setBackground(rowBg());
             t.setFocusable(false);
-            t.setPadding(dp(12), dp(10), dp(12), dp(10));
+            t.setPadding(dp(12), dp(11), dp(12), dp(11));
             final String to = it[0];
             t.setOnClickListener(v -> { if (to.equals("live")) focusChannels(); else nav(to); });
-            t.setOnKeyListener((v, k, e) -> {
-                if (e.getAction() != KeyEvent.ACTION_DOWN) return false;
-                if (k == KeyEvent.KEYCODE_DPAD_RIGHT) { focusCats(); return true; }
-                if (k == KeyEvent.KEYCODE_DPAD_DOWN || k == KeyEvent.KEYCODE_DPAD_UP) {
-                    int i = rail.indexOfChild(v) + (k == KeyEvent.KEYCODE_DPAD_DOWN ? 1 : -1);
-                    if (i >= 1 && i < rail.getChildCount()) rail.getChildAt(i).requestFocus();
-                    return true;
-                }
-                return false;
-            });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
             lp.bottomMargin = dp(4);
             rail.addView(t, lp);
         }
-        row.addView(rail, new LinearLayout.LayoutParams(dp(130), -1));
+        row.addView(rail, new LinearLayout.LayoutParams(dp(150), -1));
 
         // categories
-        LinearLayout catCol = column(a, "Categories");
+        LinearLayout catCol = panel(a);
+        TextView ct = text(13, MUTED, true);
+        ct.setText("CATEGORIES");
+        ct.setLetterSpacing(0.08f);
+        ct.setPadding(dp(8), 0, 0, dp(10));
+        catCol.addView(ct);
         catList = new RecyclerView(a);
         catList.setLayoutManager(new LinearLayoutManager(a));
         catList.setItemAnimator(null);
         catAdapter = new CatAdapter();
         catList.setAdapter(catAdapter);
         catCol.addView(catList, new LinearLayout.LayoutParams(-1, 0, 1));
-        row.addView(catCol, new LinearLayout.LayoutParams(dp(210), -1));
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(dp(220), -1);
+        clp.setMargins(dp(12), dp(14), 0, dp(14));
+        row.addView(catCol, clp);
 
         // channels
-        LinearLayout chCol = column(a, "Channels");
+        LinearLayout chCol = panel(a);
+        chTitle = text(22, TEXT, true);
+        chTitle.setPadding(dp(8), 0, 0, 0);
+        chCol.addView(chTitle);
+        chSub = text(13, MUTED, false);
+        chSub.setPadding(dp(8), dp(2), 0, dp(10));
+        chCol.addView(chSub);
         status = text(15, MUTED, false);
         status.setSingleLine(false);
         status.setPadding(dp(8), dp(8), dp(8), dp(8));
@@ -313,34 +338,54 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
         chList.setItemViewCacheSize(20);
         chAdapter = new ChAdapter();
         chList.setAdapter(chAdapter);
+        chList.addOnScrollListener(new RecyclerView.OnScrollListener() {
+            @Override public void onScrollStateChanged(@NonNull RecyclerView rv, int st) { if (st == RecyclerView.SCROLL_STATE_IDLE) askRowGuide(); }
+        });
         chCol.addView(chList, new LinearLayout.LayoutParams(-1, 0, 1));
-        row.addView(chCol, new LinearLayout.LayoutParams(0, -1, 1));
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(0, -1, 1);
+        hlp.setMargins(dp(12), dp(14), 0, dp(14));
+        row.addView(chCol, hlp);
 
         // preview and what's on
-        LinearLayout right = new LinearLayout(a);
-        right.setOrientation(LinearLayout.VERTICAL);
-        right.setPadding(dp(12), dp(18), dp(18), dp(12));
+        LinearLayout right = panel(a);
         preview = new FrameLayout(a);
-        preview.setBackground(round(0xFF000000, dp(8)));
-        previewHint = text(14, MUTED, false);
+        preview.setBackground(round(0xFF000000, dp(12)));
+        preview.setClipToOutline(true);
+        previewHint = text(14, 0xFFB8C2D3, false);
         previewHint.setSingleLine(false);
         previewHint.setGravity(Gravity.CENTER);
-        previewHint.setText("Pick a channel and press OK");
+        previewHint.setText("▶\nPick a channel and press OK");
         preview.addView(previewHint, new FrameLayout.LayoutParams(-1, -1));
-        right.addView(preview, new LinearLayout.LayoutParams(-1, dp(196)));
+        right.addView(preview, new LinearLayout.LayoutParams(-1, dp(190)));
         infoName = text(20, TEXT, true);
-        infoName.setPadding(0, dp(12), 0, dp(4));
+        infoName.setPadding(dp(2), dp(14), 0, dp(8));
         right.addView(infoName);
-        infoNow = text(15, TEXT, false);
-        infoNow.setSingleLine(false);
-        infoNow.setMaxLines(3);
+        infoNowLbl = chip(a, "ON NOW", ACCENT);
+        right.addView(infoNowLbl, wrap());
+        infoNow = text(16, TEXT, true);
+        infoNow.setPadding(dp(2), dp(6), 0, dp(2));
         right.addView(infoNow);
-        infoNext = text(14, MUTED, false);
+        infoTime = text(13, MUTED, false);
+        infoTime.setPadding(dp(2), 0, 0, dp(6));
+        right.addView(infoTime);
+        infoBar = bar(a);
+        right.addView(infoBar, new LinearLayout.LayoutParams(-1, dp(4)));
+        infoDesc = text(13, MUTED, false);
+        infoDesc.setSingleLine(false);
+        infoDesc.setMaxLines(4);
+        infoDesc.setPadding(dp(2), dp(8), 0, dp(10));
+        right.addView(infoDesc);
+        infoNextLbl = chip(a, "NEXT", LINE);
+        right.addView(infoNextLbl, wrap());
+        infoNext = text(14, TEXT, false);
         infoNext.setSingleLine(false);
         infoNext.setMaxLines(2);
-        infoNext.setPadding(0, dp(8), 0, 0);
+        infoNext.setPadding(dp(2), dp(6), 0, 0);
         right.addView(infoNext);
-        row.addView(right, new LinearLayout.LayoutParams(dp(360), -1));
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(dp(370), -1);
+        rlp.setMargins(dp(12), dp(14), dp(14), dp(14));
+        row.addView(right, rlp);
+        showInfoBlank();
 
         ViewGroup content = a.findViewById(android.R.id.content);
         content.addView(root, new FrameLayout.LayoutParams(-1, -1));
@@ -349,16 +394,50 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
         });
     }
 
-    private LinearLayout column(android.app.Activity a, String title) {
+    private TextView chTitle, chSub, infoNowLbl, infoNextLbl, infoTime, infoDesc;
+    private LinearLayout infoBar;
+
+    private LinearLayout panel(android.app.Activity a) {
         LinearLayout c = new LinearLayout(a);
         c.setOrientation(LinearLayout.VERTICAL);
-        c.setPadding(dp(8), dp(18), dp(8), dp(8));
-        TextView t = text(13, MUTED, true);
-        t.setText(title.toUpperCase());
-        t.setPadding(dp(8), 0, 0, dp(10));
-        c.addView(t);
+        c.setPadding(dp(10), dp(14), dp(10), dp(10));
+        c.setBackground(round(PANEL, dp(14)));
         return c;
     }
+
+    private LinearLayout.LayoutParams wrap() { return new LinearLayout.LayoutParams(-2, -2); }
+
+    private TextView chip(android.app.Activity a, String s, int bg) {
+        TextView t = text(11, lum(bg) > 0.6 ? 0xFF111A2B : 0xFFFFFFFF, true);
+        t.setText(s);
+        t.setLetterSpacing(0.08f);
+        t.setBackground(round(bg, dp(6)));
+        t.setPadding(dp(8), dp(2), dp(8), dp(2));
+        return t;
+    }
+
+    /** Thin progress bar: two weighted parts. */
+    private LinearLayout bar(android.app.Activity a) {
+        LinearLayout b = new LinearLayout(a);
+        b.setOrientation(LinearLayout.HORIZONTAL);
+        b.setBackground(round(LINE, dp(2)));
+        View done = new View(a);
+        done.setBackground(round(ACCENT, dp(2)));
+        b.addView(done, new LinearLayout.LayoutParams(0, -1, 0));
+        b.addView(new View(a), new LinearLayout.LayoutParams(0, -1, 100));
+        return b;
+    }
+
+    private static void setBar(LinearLayout b, int pct, int color) {
+        pct = Math.max(0, Math.min(100, pct));
+        View done = b.getChildAt(0), rest = b.getChildAt(1);
+        ((LinearLayout.LayoutParams) done.getLayoutParams()).weight = pct;
+        ((LinearLayout.LayoutParams) rest.getLayoutParams()).weight = 100 - pct;
+        if (done.getBackground() instanceof GradientDrawable) ((GradientDrawable) done.getBackground()).setColor(color);
+        b.requestLayout();
+    }
+
+
 
     private Rect previewRect() {
         int[] p = new int[2];
@@ -569,6 +648,9 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
         curCat = id;
         getContext().getSharedPreferences("iv", 0).edit().putString("tvLastCat", id).apply();
         curList = listFor(id);
+        int ci = catIndex(id);
+        chTitle.setText(ci >= 0 ? catRows.get(ci).name : "Channels");
+        chSub.setText(curList.size() + (curList.size() == 1 ? " channel" : " channels"));
         chAdapter.notifyDataSetChanged();
         catAdapter.notifyDataSetChanged();
         status.setVisibility(curList.isEmpty() ? View.VISIBLE : View.GONE);
@@ -704,9 +786,9 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
     private void redrawRail() {
         for (int i = 1; i < rail.getChildCount(); i++) {
             TextView t = (TextView) rail.getChildAt(i);
-            boolean on = col == 0 && i == railSel;
-            t.setBackground(on ? round(FOCUS, dp(8)) : new ColorDrawable(Color.TRANSPARENT));
-            t.setTextColor(on ? FOCUS_TEXT : (i == 1 ? ACCENT : TEXT));
+            boolean on = col == 0 && i == railSel, here = i == 1;
+            t.setBackground(on ? round(FOCUS, dp(10)) : here ? round(PANEL2, dp(10)) : new ColorDrawable(Color.TRANSPARENT));
+            t.setTextColor(on ? FOCUS_TEXT : here ? ACCENT : TEXT);
         }
     }
 
@@ -718,13 +800,7 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
         if (col == 2 && !curList.isEmpty()) { keepVisible(chList, chSel); showInfo(curList.get(chSel)); }
     }
 
-    private void paintRow(LinearLayout row, boolean hl, boolean sel, int[] normalColors) {
-        row.setBackground(hl ? round(FOCUS, dp(8)) : sel ? round(ROW_SEL, dp(8)) : new ColorDrawable(Color.TRANSPARENT));
-        for (int i = 0; i < row.getChildCount() && i < normalColors.length; i++) {
-            View c = row.getChildAt(i);
-            if (c instanceof TextView && normalColors[i] != 0) ((TextView) c).setTextColor(hl ? FOCUS_TEXT : normalColors[i]);
-        }
-    }
+
 
     // ======================= playing =======================
 
@@ -794,17 +870,47 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
     }
 
     // ---------- what's on ----------
+    static class Epg { String now = "", desc = "", next = ""; long a, b, na, nb; boolean none; }
+    private final HashMap<String, Epg> guide = new HashMap<>();
+    private final HashSet<String> asking = new HashSet<>();
     private Ch infoFor = null;
-    private final Runnable infoLoad = () -> { if (infoFor != null) loadEpg(infoFor); };
+    private final Runnable infoLoad = () -> { if (infoFor != null) askGuide(infoFor.id); };
+
+    private void showInfoBlank() {
+        infoName.setText("");
+        infoNowLbl.setVisibility(View.GONE); infoNextLbl.setVisibility(View.GONE); infoBar.setVisibility(View.GONE);
+        infoNow.setText(""); infoTime.setText(""); infoDesc.setText(""); infoNext.setText("");
+    }
 
     private void showInfo(Ch c) {
         infoFor = c;
         infoName.setText(c.name);
-        String[] hit = epgCache.get(c.id);
-        if (hit != null) { infoNow.setText(hit[0]); infoNext.setText(hit[1]); }
-        else { infoNow.setText(""); infoNext.setText(""); }
-        ui.removeCallbacks(infoLoad);
-        ui.postDelayed(infoLoad, 350);   // only ask once you stop on a channel
+        Epg g = guide.get(c.id);
+        if (g == null) {
+            infoNowLbl.setVisibility(View.GONE); infoNextLbl.setVisibility(View.GONE); infoBar.setVisibility(View.GONE);
+            infoNow.setText(""); infoTime.setText(""); infoDesc.setText(""); infoNext.setText("");
+            ui.removeCallbacks(infoLoad);
+            ui.postDelayed(infoLoad, 300);   // only ask once you stop on a channel
+            return;
+        }
+        if (g.none) {
+            infoNowLbl.setVisibility(View.GONE); infoNextLbl.setVisibility(View.GONE); infoBar.setVisibility(View.GONE);
+            infoNow.setText(""); infoTime.setText("No guide information for this channel"); infoDesc.setText(""); infoNext.setText("");
+            return;
+        }
+        infoNowLbl.setVisibility(g.now.isEmpty() ? View.GONE : View.VISIBLE);
+        infoBar.setVisibility(g.now.isEmpty() ? View.GONE : View.VISIBLE);
+        infoNow.setText(g.now);
+        infoTime.setText(g.now.isEmpty() ? "" : hm(g.a) + " – " + hm(g.b) + "   ·   " + Math.max(0, (g.b - System.currentTimeMillis() / 1000) / 60) + " min left");
+        setBar(infoBar, pct(g), ACCENT);
+        infoDesc.setText(g.desc);
+        infoNextLbl.setVisibility(g.next.isEmpty() ? View.GONE : View.VISIBLE);
+        infoNext.setText(g.next.isEmpty() ? "" : hm(g.na) + "   " + g.next);
+    }
+
+    private static int pct(Epg g) {
+        long t = System.currentTimeMillis() / 1000;
+        return g.b > g.a ? (int) (100 * (t - g.a) / (g.b - g.a)) : 0;
     }
 
     private static String b64(String s) {
@@ -817,12 +923,14 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
         return f.format(new java.util.Date(t * 1000));
     }
 
-    private void loadEpg(Ch c) {
-        if (epgCache.containsKey(c.id)) return;
+    /** Ask the provider what's on for one channel (once; answers are kept). */
+    private void askGuide(String id) {
+        if (guide.containsKey(id) || asking.contains(id)) return;
+        asking.add(id);
         io.execute(() -> {
-            String now = "", next = "";
+            Epg g = new Epg();
             try {
-                HttpURLConnection h = (HttpURLConnection) new URL(apiUrl("get_short_epg") + "&stream_id=" + c.id + "&limit=3").openConnection();
+                HttpURLConnection h = (HttpURLConnection) new URL(apiUrl("get_short_epg") + "&stream_id=" + id + "&limit=3").openConnection();
                 h.setConnectTimeout(8000); h.setReadTimeout(10000);
                 h.setRequestProperty("User-Agent", "IslandView/1.0 (Linux; Android)");
                 StringBuilder sb = new StringBuilder();
@@ -833,21 +941,30 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
                     JSONObject p = l.getJSONObject(i);
                     long a = p.optLong("start_timestamp", 0), b = p.optLong("stop_timestamp", 0);
                     if (b <= t) continue;
-                    String title = b64(p.optString("title"));
-                    String line = hm(a) + " – " + hm(b) + "   " + title;
-                    if (a <= t && now.isEmpty()) {
-                        String desc = b64(p.optString("description"));
-                        now = "Now: " + line + (desc.isEmpty() ? "" : "\n" + desc);
-                    } else if (next.isEmpty()) next = "Next: " + line;
+                    if (a <= t && g.now.isEmpty()) { g.now = b64(p.optString("title")); g.desc = b64(p.optString("description")); g.a = a; g.b = b; }
+                    else if (g.next.isEmpty()) { g.next = b64(p.optString("title")); g.na = a; g.nb = b; }
                 }
             } catch (Exception ignored) { }
-            final String fn = now.isEmpty() ? "No guide information for this channel" : now, fx = next;
+            g.none = g.now.isEmpty() && g.next.isEmpty();
             ui.post(() -> {
-                epgCache.put(c.id, new String[]{fn, fx});
-                if (infoFor == c) { infoNow.setText(fn); infoNext.setText(fx); }
+                asking.remove(id);
+                guide.put(id, g);
+                if (infoFor != null && infoFor.id.equals(id)) showInfo(infoFor);
+                LinearLayoutManager lm = (LinearLayoutManager) chList.getLayoutManager();
+                int f = lm.findFirstVisibleItemPosition(), la = lm.findLastVisibleItemPosition();
+                for (int i = Math.max(0, f); i <= la && i < curList.size(); i++) if (curList.get(i).id.equals(id)) chAdapter.notifyItemChanged(i);
             });
         });
     }
+
+    /** What's on for the channels you can see, asked once the list stops moving. */
+    private final Runnable rowGuide = () -> {
+        LinearLayoutManager lm = (LinearLayoutManager) chList.getLayoutManager();
+        int f = lm.findFirstVisibleItemPosition(), la = lm.findLastVisibleItemPosition();
+        if (f < 0) return;
+        for (int i = f; i <= la && i < curList.size(); i++) askGuide(curList.get(i).id);
+    };
+    private void askRowGuide() { ui.removeCallbacks(rowGuide); ui.postDelayed(rowGuide, 450); }
 
     // ======================= player events =======================
 
@@ -878,129 +995,117 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
     private String pendingCat = null;
     private final Runnable catSwitch = () -> { if (pendingCat != null) showCat(pendingCat, false); };
 
-    class CatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
-        @NonNull @Override public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int type) {
+    class CatHolder extends RecyclerView.ViewHolder {
+        final LinearLayout row; final TextView name, count;
+        CatHolder(LinearLayout r, TextView n, TextView c) { super(r); row = r; name = n; count = c; }
+    }
+
+    class CatAdapter extends RecyclerView.Adapter<CatHolder> {
+        @NonNull @Override public CatHolder onCreateViewHolder(@NonNull ViewGroup parent, int type) {
             LinearLayout row = new LinearLayout(parent.getContext());
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setFocusable(false);
-            row.setPadding(dp(12), dp(10), dp(12), dp(10));
+            row.setPadding(dp(12), dp(10), dp(10), dp(10));
             TextView name = text(15, TEXT, true);
-            name.setDuplicateParentStateEnabled(true);
-            name.setTextColor(textColors(TEXT));
-            TextView count = text(13, MUTED, false);
-            count.setDuplicateParentStateEnabled(true);
-            count.setTextColor(textColors(MUTED));
+            TextView count = text(12, MUTED, true);
+            count.setPadding(dp(8), dp(1), dp(8), dp(1));
             row.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
             row.addView(count);
             RecyclerView.LayoutParams lp = new RecyclerView.LayoutParams(-1, -2);
-            lp.bottomMargin = dp(2);
+            lp.bottomMargin = dp(3);
             row.setLayoutParams(lp);
-            return new RecyclerView.ViewHolder(row) { };
+            return new CatHolder(row, name, count);
         }
 
-        @Override public void onBindViewHolder(@NonNull RecyclerView.ViewHolder h, int pos) {
+        @Override public void onBindViewHolder(@NonNull CatHolder h, int pos) {
             Cat c = catRows.get(pos);
-            LinearLayout row = (LinearLayout) h.itemView;
-            ((TextView) row.getChildAt(0)).setText(c.name);
-            ((TextView) row.getChildAt(1)).setText(String.valueOf(c.count));
-            paintRow(row, col == 1 && pos == catSel, c.id.equals(curCat), new int[]{TEXT, MUTED});
-            row.setOnFocusChangeListener((v, has) -> {
-                if (!has) return;
-                int p = h.getBindingAdapterPosition();
-                if (p < 0 || p >= catRows.size()) return;
-                pendingCat = catRows.get(p).id;
-                ui.removeCallbacks(catSwitch);
-                ui.postDelayed(catSwitch, 220);   // switch the list once you stop moving
-            });
-            row.setOnClickListener(v -> {
-                int p = h.getBindingAdapterPosition();
-                if (p < 0) return;
-                ui.removeCallbacks(catSwitch);
-                showCat(catRows.get(p).id, false);
-                focusChannels();
-            });
-            row.setOnKeyListener((v, k, e) -> {
-                if (e.getAction() != KeyEvent.ACTION_DOWN) return false;
-                if (k == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                    ui.removeCallbacks(catSwitch);
-                    int p = h.getBindingAdapterPosition();
-                    if (p >= 0) showCat(catRows.get(p).id, false);
-                    focusChannels();
-                    return true;
-                }
-                if (k == KeyEvent.KEYCODE_DPAD_LEFT) { rail.getChildAt(1).requestFocus(); return true; }
-                if (k == KeyEvent.KEYCODE_DPAD_DOWN || k == KeyEvent.KEYCODE_DPAD_UP) {
-                    int p = h.getBindingAdapterPosition() + (k == KeyEvent.KEYCODE_DPAD_DOWN ? 1 : -1);
-                    if (p >= 0 && p < catRows.size()) focusRow(catList, p);
-                    return true;
-                }
-                return false;
-            });
+            boolean hl = col == 1 && pos == catSel, here = c.id.equals(curCat);
+            h.name.setText(c.name);
+            h.count.setText(String.valueOf(c.count));
+            h.row.setBackground(hl ? round(FOCUS, dp(10)) : here ? round(PANEL2, dp(10)) : new ColorDrawable(Color.TRANSPARENT));
+            h.name.setTextColor(hl ? FOCUS_TEXT : here ? ACCENT : TEXT);
+            h.count.setTextColor(hl ? FOCUS_TEXT : MUTED);
+            h.count.setBackground(round(hl ? 0x22000000 : LINE, dp(8)));
+            h.row.setOnClickListener(v -> { int p = h.getBindingAdapterPosition(); if (p < 0) return; col = 1; catSel = p; showCat(catRows.get(p).id, false); setCol(2); });
         }
 
         @Override public int getItemCount() { return catRows.size(); }
     }
 
-    class ChAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
-        @NonNull @Override public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int type) {
-            LinearLayout row = new LinearLayout(parent.getContext());
+    class ChHolder extends RecyclerView.ViewHolder {
+        final LinearLayout row, bar; final View mark; final TextView num, name, now, star; final ImageView logo;
+        ChHolder(LinearLayout r, View m, TextView nu, ImageView l, TextView na, TextView no, LinearLayout b, TextView st) {
+            super(r); row = r; mark = m; num = nu; logo = l; name = na; now = no; bar = b; star = st;
+        }
+    }
+
+    class ChAdapter extends RecyclerView.Adapter<ChHolder> {
+        @NonNull @Override public ChHolder onCreateViewHolder(@NonNull ViewGroup parent, int type) {
+            android.app.Activity a = getActivity();
+            LinearLayout row = new LinearLayout(a);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setFocusable(false);
-            row.setPadding(dp(8), dp(6), dp(12), dp(6));
-            TextView num = text(14, MUTED, false);
-            num.setDuplicateParentStateEnabled(true);
-            num.setTextColor(textColors(MUTED));
+            row.setPadding(0, dp(7), dp(12), dp(7));
+            View mark = new View(a);
+            LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(dp(4), dp(40));
+            row.addView(mark, mlp);
+            TextView num = text(13, MUTED, true);
             num.setGravity(Gravity.END);
-            row.addView(num, new LinearLayout.LayoutParams(dp(40), -2));
-            ImageView logo = new ImageView(parent.getContext());
+            row.addView(num, new LinearLayout.LayoutParams(dp(42), -2));
+            ImageView logo = new ImageView(a);
             logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            logo.setBackground(round(0xFF2A3546, dp(6)));
-            logo.setPadding(dp(3), dp(3), dp(3), dp(3));
-            LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(dp(64), dp(40));
+            logo.setPadding(dp(4), dp(4), dp(4), dp(4));
+            LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(dp(76), dp(46));
             llp.setMargins(dp(10), 0, dp(12), 0);
             row.addView(logo, llp);
+            LinearLayout mid = new LinearLayout(a);
+            mid.setOrientation(LinearLayout.VERTICAL);
             TextView name = text(16, TEXT, true);
-            name.setDuplicateParentStateEnabled(true);
-            row.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
-            TextView star = text(15, ACCENT, false);
-            star.setDuplicateParentStateEnabled(true);
+            mid.addView(name);
+            TextView now = text(13, MUTED, false);
+            now.setPadding(0, dp(1), 0, dp(4));
+            mid.addView(now);
+            LinearLayout bar = bar(a);
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, dp(3));
+            blp.rightMargin = dp(20);
+            mid.addView(bar, blp);
+            row.addView(mid, new LinearLayout.LayoutParams(0, -2, 1));
+            TextView star = text(16, ACCENT, false);
             row.addView(star);
             RecyclerView.LayoutParams lp = new RecyclerView.LayoutParams(-1, -2);
-            lp.bottomMargin = dp(2);
+            lp.bottomMargin = dp(4);
             row.setLayoutParams(lp);
-            return new RecyclerView.ViewHolder(row) { };
+            return new ChHolder(row, mark, num, logo, name, now, bar, star);
         }
 
-        @Override public void onBindViewHolder(@NonNull RecyclerView.ViewHolder h, int pos) {
+        @Override public void onBindViewHolder(@NonNull ChHolder h, int pos) {
             Ch c = curList.get(pos);
-            LinearLayout row = (LinearLayout) h.itemView;
-            boolean playing = pos == playingPosInCur();
-            ((TextView) row.getChildAt(0)).setText(c.num == null || c.num.isEmpty() ? String.valueOf(pos + 1) : c.num);
-            ImageView logo = (ImageView) row.getChildAt(1);
-            if (c.icon != null && c.icon.startsWith("http")) Glide.with(logo).load(c.icon).override(dp(64), dp(40)).fitCenter().into(logo);
-            else { Glide.with(logo).clear(logo); logo.setImageDrawable(null); }
-            TextView name = (TextView) row.getChildAt(2);
-            name.setText(playing ? "▶  " + c.name : c.name);
-            name.setTextColor(textColors(playing ? PLAYING : TEXT));
-            ((TextView) row.getChildAt(3)).setText(fav.contains(c.id) ? "★" : "");
-            paintRow(row, col == 2 && pos == chSel, false, new int[]{MUTED, 0, playing ? PLAYING : TEXT, ACCENT});
-            row.setOnFocusChangeListener((v, has) -> { if (has) { int p = h.getBindingAdapterPosition(); if (p >= 0 && p < curList.size()) showInfo(curList.get(p)); } });
-            row.setOnClickListener(v -> { int p = h.getBindingAdapterPosition(); if (p < 0) return; col = 2; chSel = p; redrawSelection(); play(p); });
-            row.setOnLongClickListener(v -> { longPress(h.getBindingAdapterPosition()); return true; });
-            row.setOnKeyListener((v, k, e) -> {
-                if (e.getAction() == KeyEvent.ACTION_DOWN && k == KeyEvent.KEYCODE_DPAD_LEFT) { focusCats(); return true; }
-                if (e.getAction() == KeyEvent.ACTION_DOWN && k == KeyEvent.KEYCODE_DPAD_RIGHT) return true;   // nothing focusable to the right
-                if (e.getAction() == KeyEvent.ACTION_DOWN && (k == KeyEvent.KEYCODE_DPAD_DOWN || k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_PAGE_DOWN || k == KeyEvent.KEYCODE_PAGE_UP || k == KeyEvent.KEYCODE_CHANNEL_UP || k == KeyEvent.KEYCODE_CHANNEL_DOWN)) {
-                    int step = (k == KeyEvent.KEYCODE_DPAD_DOWN) ? 1 : (k == KeyEvent.KEYCODE_DPAD_UP) ? -1
-                            : (k == KeyEvent.KEYCODE_PAGE_DOWN || k == KeyEvent.KEYCODE_CHANNEL_DOWN) ? 8 : -8;   // page / channel buttons jump 8
-                    int p = Math.max(0, Math.min(curList.size() - 1, h.getBindingAdapterPosition() + step));
-                    focusRow(chList, p);
-                    return true;
-                }
-                return false;
-            });
+            boolean hl = col == 2 && pos == chSel, playing = pos == playingPosInCur();
+            h.row.setBackground(round(hl ? FOCUS : PANEL2, dp(10)));
+            h.mark.setBackground(playing ? round(PLAYING, dp(2)) : null);
+            h.num.setText(c.num == null || c.num.isEmpty() ? String.valueOf(pos + 1) : c.num);
+            h.num.setTextColor(hl ? FOCUS_TEXT : MUTED);
+            h.logo.setBackground(round(hl ? 0x22000000 : LINE, dp(8)));
+            if (c.icon != null && c.icon.startsWith("http")) Glide.with(h.logo).load(c.icon).override(dp(76), dp(46)).fitCenter().into(h.logo);
+            else { Glide.with(h.logo).clear(h.logo); h.logo.setImageDrawable(null); }
+            h.name.setText(playing ? "▶  " + c.name : c.name);
+            h.name.setTextColor(hl ? FOCUS_TEXT : playing ? PLAYING : TEXT);
+            Epg g = guide.get(c.id);
+            if (g != null && !g.now.isEmpty()) {
+                h.now.setText(hm(g.a) + "  " + g.now);
+                h.bar.setVisibility(View.VISIBLE);
+                setBar(h.bar, pct(g), hl ? FOCUS_TEXT : ACCENT);
+                h.bar.setBackground(round(hl ? 0x33000000 : LINE, dp(2)));
+            } else {
+                h.now.setText(g != null && g.none ? "" : " ");
+                h.bar.setVisibility(View.INVISIBLE);
+                if (g == null) askRowGuide();
+            }
+            h.now.setTextColor(hl ? FOCUS_TEXT : MUTED);
+            h.star.setText(fav.contains(c.id) ? "★" : "");
+            h.star.setTextColor(hl ? FOCUS_TEXT : ACCENT);
+            h.row.setOnClickListener(v -> { int p = h.getBindingAdapterPosition(); if (p < 0) return; col = 2; chSel = p; redrawSelection(); play(p); });
+            h.row.setOnLongClickListener(v -> { longPress(h.getBindingAdapterPosition()); return true; });
         }
 
         @Override public int getItemCount() { return curList.size(); }
