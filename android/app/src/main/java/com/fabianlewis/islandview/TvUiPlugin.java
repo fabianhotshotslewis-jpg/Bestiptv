@@ -119,7 +119,6 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
         addAll(hidden, call.getArray("hidden"));
         final JSObject prefs = call.getObject("prefs", new JSObject());
         final JSObject theme = call.getObject("theme", null);
-        if (theme != null) applyTheme(theme);
         // if the app stopped while this screen was starting last time, fall back to the classic screen
         final android.content.SharedPreferences sp = getContext().getSharedPreferences("iv", 0);
         if (sp.getBoolean("tvuiStarting", false)) {
@@ -130,6 +129,7 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
         sp.edit().putBoolean("tvuiStarting", true).commit();
         ui.postDelayed(() -> sp.edit().putBoolean("tvuiStarting", false).apply(), 15000);
         getActivity().runOnUiThread(() -> {
+            if (theme != null && !theme.toString().equals(lastTheme)) { lastTheme = theme.toString(); applyTheme(theme); }
             try { build(); }
             catch (Exception e) { sp.edit().putBoolean("tvuiStarting", false).apply(); call.reject("Could not build the TV screen: " + e.getMessage()); return; }
             NativePlayerPlugin p = player();
@@ -179,6 +179,8 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
     }
 
     private static double lum(int c) { return (0.299 * Color.red(c) + 0.587 * Color.green(c) + 0.114 * Color.blue(c)) / 255.0; }
+
+    private String lastTheme = null;
 
     private void applyTheme(JSObject t) {
         BG = col(t, "bg", BG); PANEL = col(t, "panel", PANEL); PANEL2 = col(t, "panel2", PANEL2); LINE = col(t, "line", LINE);
