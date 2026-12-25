@@ -2302,7 +2302,8 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
         NativePlayerPlugin p = player();
         if (p == null) return;
         Ch c = curList.get(pos);
-        boolean sameList = p.hostIsOpen() && curCat.equals(playingCat);
+        // the player already has this list only if it's the very same channels in the same order
+        boolean sameList = p.hostIsOpen() && curCat.equals(playingCat) && pos < playingList.size() && playingList.get(pos).id.equals(c.id) && playingList.size() == curList.size();
         if (sameList && pos == playingIdx) { p.hostSetFull(true); return; }   // OK again: full screen
         if (sameList) p.hostPlay(pos);
         else {
