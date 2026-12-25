@@ -340,12 +340,6 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
         infoNext.setMaxLines(2);
         infoNext.setPadding(0, dp(8), 0, 0);
         right.addView(infoNext);
-        View spacer = new View(a);
-        right.addView(spacer, new LinearLayout.LayoutParams(-1, 0, 1));
-        TextView help = text(13, MUTED, false);
-        help.setSingleLine(false);
-        help.setText("OK: play in preview\nOK again: full screen\nHold OK: favourite and options\nBack: stop preview");
-        right.addView(help);
         row.addView(right, new LinearLayout.LayoutParams(dp(360), -1));
 
         ViewGroup content = a.findViewById(android.R.id.content);
