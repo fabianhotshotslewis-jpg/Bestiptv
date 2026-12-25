@@ -907,7 +907,26 @@ $('#loginForm').onsubmit = async e => {
 document.querySelectorAll('.tab[data-v],#rail .ri').forEach(b => b.onclick = () => { go(b.dataset.v); if(!kbMode) b.blur(); });
 const ICONS = {"home": "<path d=\"M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z\"/>", "live": "<rect x=\"2\" y=\"6\" width=\"20\" height=\"14\" rx=\"2\"/><path d=\"M8 2l4 4 4-4\"/><path d=\"M10 10l5 3-5 3z\"/>", "guide": "<rect x=\"3\" y=\"4\" width=\"18\" height=\"17\" rx=\"2\"/><path d=\"M3 9h18M8 2v4M16 2v4M7 13h4M7 17h8\"/>", "movies": "<rect x=\"2\" y=\"3\" width=\"20\" height=\"18\" rx=\"2\"/><path d=\"M7 3v18M17 3v18M2 8h5M2 16h5M17 8h5M17 16h5\"/>", "series": "<rect x=\"6\" y=\"8\" width=\"16\" height=\"13\" rx=\"2\"/><path d=\"M3 15V6a2 2 0 0 1 2-2h11\"/><path d=\"M12 12l4 2.5-4 2.5z\"/>", "favs": "<path d=\"M12 3l2.8 5.8 6.2.9-4.5 4.4 1 6.3L12 17.6 6.5 20.4l1-6.3L3 9.7l6.2-.9z\"/>", "search": "<circle cx=\"11\" cy=\"11\" r=\"7\"/><path d=\"M21 21l-5-5\"/>", "settings": "<circle cx=\"12\" cy=\"12\" r=\"3\"/><path d=\"M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z\"/>"};
 const svgI = k => `<svg viewBox="0 0 24 24">${ICONS[k] || ''}</svg>`;
+/* ---- native TV screens: Live TV on Android TVs is drawn by the app itself (TvUiPlugin) ---- */
+const TVUI = IS_NATIVE && CAP.Plugins ? CAP.Plugins.TvUi : null;
+function nativeTvOn(){ return !!(TVUI && kbMode && S.cfg && !isM3U() && S.prefs.nativeTv !== false); }
+function showNativeTv(){
+  if(P) closePlayer();
+  S.view = 'live';
+  document.querySelectorAll('.tab[data-v],#rail .ri').forEach(b => b.classList.toggle('on', b.dataset.v === 'live'));
+  TVUI.show({cfg: {server: S.cfg.server, user: S.cfg.user, pass: S.cfg.pass}, format: S.prefs.format || 'ts',
+    catsName: listName('get_live_categories'), streamsName: listName('get_live_streams'),
+    fav: S.fav.live, recent: S.recent || [], hidden: (S.hidden && S.hidden.live) || [],
+    prefs: {aspect: S.prefs.aspect, sound: S.prefs.sound, bgPlay: S.prefs.bgPlay !== false, rewind: S.prefs.rewind || 0, matchRate: S.prefs.matchRate !== false, stats: !!S.prefs.stats, audioSync: S.prefs.audioSync || 0}
+  }).catch(e => { S.prefs.nativeTv = false; savePrefs(); toast('Could not open the TV screen: ' + (e.message || e)); go('home'); });
+}
+if(TVUI){
+  TVUI.addListener('nav', d => { const to = d.to === 'search' ? 'search' : d.to; go(to); setTimeout(() => focusFirst($('#content')), 150); });
+  TVUI.addListener('fav', d => { S.fav.live = (d.live || []).map(String); saveFav(); });
+  TVUI.addListener('recent', d => { S.recent = (d.list || []).map(String); store.set('recent', S.recent); });
+}
 function go(v, opts){
+  if((v === 'live' || v === 'home') && nativeTvOn()){ showNativeTv(); return; }
   S.view = v; S.stack = []; $('#search').value = '';
   document.body.classList.toggle('vhome', v === 'home');
   document.querySelectorAll('.tab[data-v],#rail .ri').forEach(b => b.classList.toggle('on', b.dataset.v === v));
@@ -1486,6 +1505,8 @@ ${isM3U() ? '' : `<div class="row"><span>Status</span><span>${esc(ui.status || '
     ${IS_NATIVE || DESK ? `<div class="row"><span>Rewind live TV</span><span>${[[0,'Off'],[15,'15 min'],[30,'30 min'],[60,'60 min']].map(r => `<button class="tog f ${(S.prefs.rewind == null ? 0 : S.prefs.rewind) === r[0] ? 'on' : ''}" data-rw="${r[0]}">${r[1]}</button>`).join(' ')}</span></div>
     <details class="help"><summary class="f">How rewind works</summary><p>While you watch a live channel, IslandView keeps the last few minutes on your device, so you can pause, rewind 10 seconds at a time with ⟲, drag back along the bar, or skip forward with ⟳. ● Live jumps back to what's on now (on Android, it's in full screen or under Back to live in the options). On Windows, the , and . keys also rewind and skip. The picture runs a few seconds behind the provider. The buffer uses one connection, the same as normal watching, and is cleared when you change channel or stop. Longer rewind uses more storage: about 1 GB for 30 minutes of an HD channel. If a channel can't be kept, it plays normally without rewind.</p></details>` : ''}
     ${IS_NATIVE ? `<div class="row"><span>Audio sync<br><small class="sub" id="syncTxt" style="margin:0">${syncText()}</small></span><span><button class="btn alt f" id="syncE">− Earlier</button><button class="btn alt f" id="sync0">Reset</button><button class="btn alt f" id="syncL">Later +</button></span></div>
+    ${TVUI && kbMode ? `<div class="row"><span>TV screens</span><span>${[[true,'Fast (TV style)'],[false,'Classic']].map(([v,l]) => `<button class="tog f ${(S.prefs.nativeTv !== false) === v ? 'on' : ''}" data-ntv="${v}">${l}</button>`).join(' ')}</span></div>
+    <details class="help"><summary class="f">About TV screens</summary><p><b>Fast</b> draws Live TV with your TV's own screen system, the way other TV apps do, so moving around is quick: categories on the left, channels in the middle, the picture and what's on at the right. <b>Classic</b> uses the same Live TV screen as the phone and computer app.</p></details>` : ''}
     ${NP ? `<div class="row"><span>Live TV player</span><span>${[['exo','IslandView'],['tv',"TV's built-in"]].map(([v,l]) => `<button class="tog f ${(S.prefs.engine||'exo')===v?'on':''}" data-eng="${v}">${l}</button>`).join(' ')}</span></div>
     <details class="help"><summary class="f">Which player should I use?</summary><p>IslandView's player gives you every feature: picture quality choice, sound modes, rewind and the playback details. Some TVs (often ones with older HiSilicon or MediaTek chips) show a jerky picture with it while other IPTV apps look smooth. On those TVs pick <b>TV's built-in</b>: live channels then play through the same player your TV's own apps use. Movies, series and rewind keep the IslandView player. You can also switch while watching, from the Options menu.</p></details>` : ''}
     ${NP ? `<div class="row"><span>TV hardware sync (smoother picture)</span><button class="tog f ${tunnelPref()?'on':''}" id="sTun">${tunnelPref()?'On':'Off'}</button></div>` : ''}
@@ -1521,6 +1542,7 @@ ${isM3U() ? '' : `<div class="row"><span>Status</span><span>${esc(ui.status || '
   C.querySelectorAll('[data-rw]').forEach(b => b.onclick = () => { S.prefs.rewind = +b.dataset.rw; savePrefs(); renderSettings(); toast('Applies from the next channel you open'); });
   const nudge = ms => { S.prefs.audioSync = ms === null ? 0 : Math.max(-1000, Math.min(1000, (S.prefs.audioSync || 0) + ms)); savePrefs(); if(NP && P) NP.setAudioSync({ms: S.prefs.audioSync}).catch(()=>{}); $('#syncTxt').textContent = syncText(); };
   if($('#syncE')){ $('#syncE').onclick = () => nudge(-50); $('#syncL').onclick = () => nudge(50); $('#sync0').onclick = () => nudge(null); }
+  document.querySelectorAll('[data-ntv]').forEach(b => b.onclick = () => { S.prefs.nativeTv = b.dataset.ntv === 'true'; savePrefs(); renderSettings(); toast(S.prefs.nativeTv ? 'Live TV uses the fast TV screen' : 'Live TV uses the classic screen'); });
   document.querySelectorAll('[data-eng]').forEach(b => b.onclick = () => { S.prefs.engine = b.dataset.eng; savePrefs(); if(NP && NP.setEngine) NP.setEngine({engine: S.prefs.engine}).catch(()=>{}); renderSettings(); toast(S.prefs.engine === 'tv' ? "Live channels now play with the TV's built-in player" : 'Live channels now play with the IslandView player'); });
   if($('#sTun')) $('#sTun').onclick = () => { S.prefs.tunnel = !tunnelPref(); savePrefs(); if(NP) NP.setTunnel({on: S.prefs.tunnel}).catch(()=>{}); renderSettings(); toast('Close the player and start the channel again for this to apply'); };
   if($('#sPass')) $('#sPass').onclick = () => { S.prefs.passthrough = !S.prefs.passthrough; savePrefs(); if(NP) NP.setPassthrough({on: S.prefs.passthrough}).catch(()=>{}); renderSettings(); toast('Close the player and start the channel again for this to apply'); };

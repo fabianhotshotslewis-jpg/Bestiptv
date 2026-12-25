@@ -195,6 +195,7 @@ public class NativePlayerPlugin extends Plugin {
                 items = new JSONArray(itemsJson);
                 index = idx;
                 live = isLive;
+                hostRect = null;
                 readRect(rect);
                 aspect = ar;
                 sound = snd;
@@ -313,6 +314,69 @@ public class NativePlayerPlugin extends Plugin {
         getActivity().runOnUiThread(() -> { JSObject r = state(); release(); call.resolve(r); });
     }
 
+
+    // ---------------- native TV screens (TvUiPlugin) ----------------
+    /** A native screen that shows the picture in its own preview area and wants the player's events. */
+    public interface Host {
+        boolean active();
+        void onZap(int index);
+        void onFullscreen(boolean full);
+        void onChannelsKey();
+        void onClosed();
+    }
+    Host host;
+    private android.graphics.Rect hostRect;
+
+    public void hostOpen(JSONArray its, int idx, android.graphics.Rect r) {
+        ensureView();
+        items = its;
+        index = idx;
+        live = true;
+        hostRect = r;
+        rx = 1; ry = 1; rw = 1; rh = 1;
+        askNotificationPermission();
+        applyAspect();
+        applySound();
+        load(index, 0);
+        side = false;
+        setFull(false);
+        handler.removeCallbacks(tick);
+        handler.postDelayed(tick, 5000);
+    }
+
+    public void hostPlay(int i) {
+        if (box == null || items == null || i < 0 || i >= items.length()) return;
+        if (shifting) goLive();
+        index = i;
+        sysRetries = 0;
+        load(i, 0);
+    }
+
+    public boolean hostIsOpen() { return box != null && hostRect != null; }
+    public int hostIndex() { return index; }
+    public boolean hostIsFull() { return full; }
+    public void hostSetFull(boolean f) { if (box != null) setFull(f); }
+    public void hostSetRect(android.graphics.Rect r) { hostRect = r; applyLayout(); }
+    public void hostOptions() { if (box != null) showOptions(); }
+    public void hostClose() {
+        if (box == null) return;
+        JSObject r = state();
+        release();
+        notifyListeners("closed", r);
+    }
+    public void hostApplyPrefs(org.json.JSONObject p) {
+        if (p == null) return;
+        aspect = p.optString("aspect", aspect);
+        sound = p.optString("sound", sound);
+        background = p.optBoolean("bgPlay", background);
+        rewindMin = p.optInt("rewind", rewindMin);
+        matchRate = p.optBoolean("matchRate", matchRate);
+        audioSync = p.optInt("audioSync", audioSync);
+        syncProc.setOffsetMs(audioSync);
+        if (p.has("stats")) showStats = p.optBoolean("stats", showStats);
+    }
+    private boolean hostShowing() { return host != null && host.active() && hostRect != null; }
+
     // ---------------- hooks from MainActivity ----------------
 
     /** Returns true when the key was used by the player. */
@@ -337,7 +401,7 @@ public class NativePlayerPlugin extends Plugin {
             if (k == KeyEvent.KEYCODE_MENU) { showOptions(); return true; }
             if (barUp) { showSysBar(); return false; }   // moving between / pressing the buttons
             if (live && full) {
-                if (k == KeyEvent.KEYCODE_DPAD_LEFT) { notifyListeners("channels", new JSObject()); return true; }
+                if (k == KeyEvent.KEYCODE_DPAD_LEFT) { channelsKey(); return true; }
                 if (k == KeyEvent.KEYCODE_DPAD_RIGHT) { showOptions(); return true; }
                 if (k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_CHANNEL_UP) { zap(-1); return true; }
                 if (k == KeyEvent.KEYCODE_DPAD_DOWN || k == KeyEvent.KEYCODE_CHANNEL_DOWN) { zap(1); return true; }
@@ -348,7 +412,7 @@ public class NativePlayerPlugin extends Plugin {
         if (!down) return view.dispatchKeyEvent(e);
         if (k == KeyEvent.KEYCODE_MENU) { showOptions(); return true; }
         if (live && !view.isControllerFullyVisible()) {
-            if (k == KeyEvent.KEYCODE_DPAD_LEFT && full) { notifyListeners("channels", new JSObject()); return true; }
+            if (k == KeyEvent.KEYCODE_DPAD_LEFT && full) { channelsKey(); return true; }
             if (k == KeyEvent.KEYCODE_DPAD_RIGHT && full) { showOptions(); return true; }
             if (k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_CHANNEL_UP) { zap(-1); return true; }
             if (k == KeyEvent.KEYCODE_DPAD_DOWN || k == KeyEvent.KEYCODE_CHANNEL_DOWN) { zap(1); return true; }
@@ -455,7 +519,7 @@ public class NativePlayerPlugin extends Plugin {
         bar = new LinearLayout(a);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setVisibility(View.GONE);
-        addBarButton("☰ Channels", v -> notifyListeners("channels", new JSObject()));
+        addBarButton("☰ Channels", v -> channelsKey());
         addBarButton("▣ Aspect", v -> aspectDialog());
         addBarButton("HD Quality", v -> qualityDialog());
         addBarButton("♫ Sound", v -> soundDialog());
@@ -642,6 +706,13 @@ public class NativePlayerPlugin extends Plugin {
         FrameLayout.LayoutParams lp;
         if (full || inPip || rw <= 0 || rh <= 0) {
             lp = new FrameLayout.LayoutParams(-1, -1);
+        } else if (hostRect != null) {
+            ViewGroup content = getActivity().findViewById(android.R.id.content);
+            int[] c = new int[2];
+            content.getLocationOnScreen(c);
+            lp = new FrameLayout.LayoutParams(hostRect.width(), hostRect.height(), Gravity.TOP | Gravity.START);
+            lp.leftMargin = hostRect.left - c[0];
+            lp.topMargin = hostRect.top - c[1];
         } else {
             WebView wv = getBridge().getWebView();
             ViewGroup content = getActivity().findViewById(android.R.id.content);
@@ -674,9 +745,12 @@ public class NativePlayerPlugin extends Plugin {
         } else {
             ic.show(WindowInsetsCompat.Type.systemBars());
             if (!isTv()) a.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
-            getBridge().getWebView().setVisibility(View.VISIBLE);
-            getBridge().getWebView().requestFocus();
+            if (!hostShowing()) {
+                getBridge().getWebView().setVisibility(View.VISIBLE);
+                getBridge().getWebView().requestFocus();
+            }
         }
+        if (hostShowing()) host.onFullscreen(f);
         view.setFullscreenButtonState(f);
         updateBar(view.isControllerFullyVisible());
         applyLayout();
@@ -818,7 +892,11 @@ public class NativePlayerPlugin extends Plugin {
         load(index, 0);
         JSObject o = new JSObject();
         o.put("index", index);
-        notifyListeners("zap", o);
+        if (hostShowing()) host.onZap(index); else notifyListeners("zap", o);
+    }
+
+    private void channelsKey() {
+        if (hostShowing()) host.onChannelsKey(); else notifyListeners("channels", new JSObject());
     }
 
     private void showBanner(String text, long ms) {
@@ -883,7 +961,9 @@ public class NativePlayerPlugin extends Plugin {
         stopRec();
         if (box == null) return;
         if (full || side) setFull(false);
-        getBridge().getWebView().setVisibility(View.VISIBLE);
+        if (!hostShowing()) getBridge().getWebView().setVisibility(View.VISIBLE);
+        boolean wasHost = hostShowing();
+        hostRect = null;
         resetDisplayMode();
         stopSystem();
         sysView = null;
@@ -897,6 +977,7 @@ public class NativePlayerPlugin extends Plugin {
         banner = null;
         bar = null;
         stats = null;
+        if (wasHost) host.onClosed();
     }
 
 
@@ -1418,7 +1499,7 @@ public class NativePlayerPlugin extends Plugin {
         new AlertDialog.Builder(getActivity()).setTitle("Options").setItems(optsF, (d, w) -> {
             String o = optsF[w];
             if (o.equals("Back to live")) goLive();
-            else if (o.equals("Channels")) notifyListeners("channels", new JSObject());
+            else if (o.equals("Channels")) channelsKey();
             else if (o.startsWith("Aspect")) aspectDialog();
             else if (o.startsWith("Picture")) qualityDialog();
             else if (o.equals("Sound")) soundDialog();

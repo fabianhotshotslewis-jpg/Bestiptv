@@ -1,0 +1,845 @@
+package com.fabianlewis.islandview;
+
+import android.app.AlertDialog;
+import android.content.res.ColorStateList;
+import android.graphics.Color;
+import android.graphics.Rect;
+import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.StateListDrawable;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.TextUtils;
+import android.util.Base64;
+import android.util.JsonReader;
+import android.util.JsonToken;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import androidx.annotation.NonNull;
+import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
+
+import com.bumptech.glide.Glide;
+import com.getcapacitor.JSArray;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginHandle;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.zip.GZIPInputStream;
+
+/**
+ * Native Live TV screen for Android TVs: rail, categories, channels and a preview with what's on.
+ * Drawn with Android's own views (no web page), so it moves as quickly as other TV apps.
+ * The picture plays through NativePlayerPlugin in the preview area.
+ */
+@CapacitorPlugin(name = "TvUi")
+public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
+
+    // ---------- colours (solid, readable) ----------
+    static final int BG = 0xFF131A24, PANEL = 0xFF1B2431, ROW_SEL = 0xFF2E3D55, FOCUS = 0xFFFFD24A,
+            FOCUS_TEXT = 0xFF14181F, TEXT = 0xFFFFFFFF, MUTED = 0xFFA9B8CC, PLAYING = 0xFF3DDC97, ACCENT = 0xFFFF8A3D;
+
+    static class Cat { String id, name; int count; }
+    static class Ch { String id, name, icon, cat; String num; }
+
+    // ---------- account and data ----------
+    private String server = "", user = "", pass = "", format = "ts", catsName = "", streamsName = "";
+    private final LinkedHashSet<String> fav = new LinkedHashSet<>();
+    private final ArrayList<String> recent = new ArrayList<>();
+    private final HashSet<String> hidden = new HashSet<>();
+    private final ArrayList<Cat> cats = new ArrayList<>();
+    private final ArrayList<Ch> all = new ArrayList<>();
+    private final HashMap<String, Ch> byId = new HashMap<>();
+    private final HashMap<String, String[]> epgCache = new HashMap<>();
+    private final ExecutorService io = Executors.newFixedThreadPool(2);
+    private final Handler ui = new Handler(Looper.getMainLooper());
+
+    // ---------- screen ----------
+    private FrameLayout root;
+    private LinearLayout rail;
+    private RecyclerView catList, chList;
+    private CatAdapter catAdapter;
+    private ChAdapter chAdapter;
+    private FrameLayout preview;
+    private TextView previewHint, infoName, infoNow, infoNext, status;
+    private boolean showing = false;
+
+    private String curCat = null;           // category shown in the channel list
+    private List<Ch> curList = new ArrayList<>();
+    private String playingCat = null;       // category whose list the player was given
+    private List<Ch> playingList = new ArrayList<>();
+    private int playingIdx = -1;
+
+    // ======================= plugin methods =======================
+
+    @PluginMethod
+    public void show(PluginCall call) {
+        JSObject cfg = call.getObject("cfg", new JSObject());
+        server = cfg.optString("server", "").replaceAll("/+$", "");
+        user = cfg.optString("user", "");
+        pass = cfg.optString("pass", "");
+        format = call.getString("format", "ts");
+        catsName = call.getString("catsName", "");
+        streamsName = call.getString("streamsName", "");
+        fav.clear(); recent.clear(); hidden.clear();
+        addAll(fav, call.getArray("fav"));
+        addAll(recent, call.getArray("recent"));
+        addAll(hidden, call.getArray("hidden"));
+        final JSObject prefs = call.getObject("prefs", new JSObject());
+        getActivity().runOnUiThread(() -> {
+            build();
+            NativePlayerPlugin p = player();
+            if (p != null) { p.host = this; p.hostApplyPrefs(prefs); }
+            root.setVisibility(View.VISIBLE);
+            root.bringToFront();
+            showing = true;
+            getBridge().getWebView().setVisibility(View.INVISIBLE);   // nothing drawn behind = quicker
+            if (all.isEmpty()) loadData(false); else { refreshCats(); focusStart(); }
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void hide(PluginCall call) {
+        getActivity().runOnUiThread(() -> { leave(); call.resolve(); });
+    }
+
+    @PluginMethod
+    public void isShowing(PluginCall call) {
+        JSObject r = new JSObject(); r.put("showing", showing); call.resolve(r);
+    }
+
+    private static void addAll(java.util.Collection<String> to, JSArray a) {
+        if (a == null) return;
+        for (int i = 0; i < a.length(); i++) { String v = a.optString(i, null); if (v != null) to.add(v); }
+    }
+
+    private NativePlayerPlugin player() {
+        try {
+            PluginHandle h = getBridge().getPlugin("NativePlayer");
+            return h == null ? null : (NativePlayerPlugin) h.getInstance();
+        } catch (Exception e) { return null; }
+    }
+
+    public boolean active() { return showing; }
+
+    /** Back button on the native screen. */
+    public void onBack() {
+        NativePlayerPlugin p = player();
+        if (p != null && p.hostIsOpen()) { p.hostClose(); return; }   // first Back stops the preview
+        new AlertDialog.Builder(getActivity())
+                .setTitle("Exit IslandView?")
+                .setPositiveButton("Exit", (d, w) -> getActivity().finishAndRemoveTask())
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    /** Go to one of the other sections (web screens). */
+    private void leave() {
+        if (!showing) return;
+        showing = false;
+        NativePlayerPlugin p = player();
+        if (p != null && p.hostIsOpen()) p.hostClose();
+        if (root != null) root.setVisibility(View.GONE);
+        getBridge().getWebView().setVisibility(View.VISIBLE);
+        getBridge().getWebView().requestFocus();
+    }
+
+    private void nav(String to) {
+        leave();
+        JSObject d = new JSObject(); d.put("to", to); notifyListeners("nav", d);
+    }
+
+    // ======================= building the screen =======================
+
+    private int dp(float v) { return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getActivity().getResources().getDisplayMetrics())); }
+
+    private static GradientDrawable round(int color, float r) { GradientDrawable g = new GradientDrawable(); g.setColor(color); g.setCornerRadius(r); return g; }
+
+    private StateListDrawable rowBg() {
+        StateListDrawable s = new StateListDrawable();
+        s.addState(new int[]{android.R.attr.state_focused}, round(FOCUS, dp(8)));
+        s.addState(new int[]{android.R.attr.state_selected}, round(ROW_SEL, dp(8)));
+        s.addState(new int[]{}, new ColorDrawable(Color.TRANSPARENT));
+        return s;
+    }
+
+    private static ColorStateList textColors(int normal) {
+        return new ColorStateList(new int[][]{{android.R.attr.state_focused}, {}}, new int[]{FOCUS_TEXT, normal});
+    }
+
+    private TextView text(float sp, int color, boolean bold) {
+        TextView t = new TextView(getActivity());
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
+        t.setTextColor(color);
+        if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setSingleLine(true);
+        t.setEllipsize(TextUtils.TruncateAt.END);
+        return t;
+    }
+
+    private void build() {
+        if (root != null) return;
+        android.app.Activity a = getActivity();
+        root = new FrameLayout(a);
+        root.setBackgroundColor(BG);
+        root.setClickable(true);
+        LinearLayout row = new LinearLayout(a);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        root.addView(row, new FrameLayout.LayoutParams(-1, -1));
+
+        // rail
+        rail = new LinearLayout(a);
+        rail.setOrientation(LinearLayout.VERTICAL);
+        rail.setBackgroundColor(PANEL);
+        rail.setPadding(dp(8), dp(18), dp(8), dp(8));
+        TextView logo = text(18, ACCENT, true);
+        logo.setText("IslandView");
+        logo.setPadding(dp(8), 0, 0, dp(16));
+        rail.addView(logo);
+        String[][] items = {{"live", "Live TV"}, {"guide", "TV Guide"}, {"movies", "Movies"}, {"series", "Series"}, {"favs", "Favourites"}, {"search", "Search"}, {"settings", "Settings"}};
+        for (String[] it : items) {
+            TextView t = text(15, TEXT, true);
+            t.setText(it[1]);
+            t.setTextColor(textColors(it[0].equals("live") ? ACCENT : TEXT));
+            t.setBackground(rowBg());
+            t.setFocusable(true);
+            t.setPadding(dp(12), dp(10), dp(12), dp(10));
+            final String to = it[0];
+            t.setOnClickListener(v -> { if (to.equals("live")) focusChannels(); else nav(to); });
+            t.setOnKeyListener((v, k, e) -> {
+                if (e.getAction() == KeyEvent.ACTION_DOWN && k == KeyEvent.KEYCODE_DPAD_RIGHT) { focusCats(); return true; }
+                return false;
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.bottomMargin = dp(4);
+            rail.addView(t, lp);
+        }
+        row.addView(rail, new LinearLayout.LayoutParams(dp(130), -1));
+
+        // categories
+        LinearLayout catCol = column(a, "Categories");
+        catList = new RecyclerView(a);
+        catList.setLayoutManager(new LinearLayoutManager(a));
+        catList.setItemAnimator(null);
+        catAdapter = new CatAdapter();
+        catList.setAdapter(catAdapter);
+        catCol.addView(catList, new LinearLayout.LayoutParams(-1, 0, 1));
+        row.addView(catCol, new LinearLayout.LayoutParams(dp(210), -1));
+
+        // channels
+        LinearLayout chCol = column(a, "Channels");
+        status = text(15, MUTED, false);
+        status.setSingleLine(false);
+        status.setPadding(dp(8), dp(8), dp(8), dp(8));
+        chCol.addView(status);
+        chList = new RecyclerView(a);
+        chList.setLayoutManager(new LinearLayoutManager(a));
+        chList.setItemAnimator(null);
+        chList.setItemViewCacheSize(20);
+        chAdapter = new ChAdapter();
+        chList.setAdapter(chAdapter);
+        chCol.addView(chList, new LinearLayout.LayoutParams(-1, 0, 1));
+        row.addView(chCol, new LinearLayout.LayoutParams(0, -1, 1));
+
+        // preview and what's on
+        LinearLayout right = new LinearLayout(a);
+        right.setOrientation(LinearLayout.VERTICAL);
+        right.setPadding(dp(12), dp(18), dp(18), dp(12));
+        preview = new FrameLayout(a);
+        preview.setBackground(round(0xFF000000, dp(8)));
+        previewHint = text(14, MUTED, false);
+        previewHint.setSingleLine(false);
+        previewHint.setGravity(Gravity.CENTER);
+        previewHint.setText("Pick a channel and press OK");
+        preview.addView(previewHint, new FrameLayout.LayoutParams(-1, -1));
+        right.addView(preview, new LinearLayout.LayoutParams(-1, dp(196)));
+        infoName = text(20, TEXT, true);
+        infoName.setPadding(0, dp(12), 0, dp(4));
+        right.addView(infoName);
+        infoNow = text(15, TEXT, false);
+        infoNow.setSingleLine(false);
+        infoNow.setMaxLines(3);
+        right.addView(infoNow);
+        infoNext = text(14, MUTED, false);
+        infoNext.setSingleLine(false);
+        infoNext.setMaxLines(2);
+        infoNext.setPadding(0, dp(8), 0, 0);
+        right.addView(infoNext);
+        View spacer = new View(a);
+        right.addView(spacer, new LinearLayout.LayoutParams(-1, 0, 1));
+        TextView help = text(13, MUTED, false);
+        help.setSingleLine(false);
+        help.setText("OK: play in preview\nOK again: full screen\nHold OK: favourite and options\nBack: stop preview");
+        right.addView(help);
+        row.addView(right, new LinearLayout.LayoutParams(dp(360), -1));
+
+        ViewGroup content = a.findViewById(android.R.id.content);
+        content.addView(root, new FrameLayout.LayoutParams(-1, -1));
+        preview.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if (l != ol || t != ot || r != or || b != ob) { NativePlayerPlugin p = player(); if (p != null && p.hostIsOpen() && !p.hostIsFull()) p.hostSetRect(previewRect()); }
+        });
+    }
+
+    private LinearLayout column(android.app.Activity a, String title) {
+        LinearLayout c = new LinearLayout(a);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setPadding(dp(8), dp(18), dp(8), dp(8));
+        TextView t = text(13, MUTED, true);
+        t.setText(title.toUpperCase());
+        t.setPadding(dp(8), 0, 0, dp(10));
+        c.addView(t);
+        return c;
+    }
+
+    private Rect previewRect() {
+        int[] p = new int[2];
+        preview.getLocationOnScreen(p);
+        return new Rect(p[0], p[1], p[0] + preview.getWidth(), p[1] + preview.getHeight());
+    }
+
+    // ======================= data =======================
+
+    private String apiUrl(String action) {
+        try {
+            return server + "/player_api.php?username=" + URLEncoder.encode(user, "UTF-8") + "&password=" + URLEncoder.encode(pass, "UTF-8") + (action == null ? "" : "&action=" + action);
+        } catch (Exception e) { return server; }
+    }
+
+    private String liveUrl(String id) {
+        try {
+            return server + "/live/" + URLEncoder.encode(user, "UTF-8") + "/" + URLEncoder.encode(pass, "UTF-8") + "/" + id + "." + format;
+        } catch (Exception e) { return ""; }
+    }
+
+    private File listFile(String name) {
+        File d = new File(getContext().getFilesDir(), "lists");
+        if (!d.exists()) d.mkdirs();
+        return new File(d, name);
+    }
+
+    private void download(String url, File to) throws Exception {
+        Exception last = null;
+        for (int attempt = 0; attempt < 3; attempt++) {
+            HttpURLConnection c = null;
+            try {
+                c = (HttpURLConnection) new URL(url).openConnection();
+                c.setConnectTimeout(15000);
+                c.setReadTimeout(60000);
+                c.setRequestProperty("User-Agent", "IslandView/1.0 (Linux; Android)");
+                c.setRequestProperty("Accept-Encoding", "gzip");
+                int code = c.getResponseCode();
+                if (code >= 400) throw new Exception("Server replied " + code);
+                InputStream in = c.getInputStream();
+                if ("gzip".equalsIgnoreCase(c.getContentEncoding())) in = new GZIPInputStream(in);
+                File tmp = new File(to.getPath() + ".part");
+                try (OutputStream out = new FileOutputStream(tmp)) {
+                    byte[] buf = new byte[65536]; int n;
+                    while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                }
+                in.close();
+                if (!tmp.renameTo(to)) { to.delete(); tmp.renameTo(to); }
+                return;
+            } catch (Exception e) {
+                last = e;
+                try { Thread.sleep(1200L * (attempt + 1)); } catch (InterruptedException ignored) { }
+            } finally { if (c != null) c.disconnect(); }
+        }
+        throw last;
+    }
+
+    private static String str(JsonReader r) throws java.io.IOException {
+        JsonToken t = r.peek();
+        if (t == JsonToken.NULL) { r.nextNull(); return ""; }
+        if (t == JsonToken.BOOLEAN) return String.valueOf(r.nextBoolean());
+        if (t == JsonToken.STRING || t == JsonToken.NUMBER) return r.nextString();
+        if (t == JsonToken.BEGIN_ARRAY) {   // e.g. category_ids: take the first
+            String v = ""; r.beginArray();
+            while (r.hasNext()) { String x = str(r); if (v.isEmpty()) v = x; }
+            r.endArray(); return v;
+        }
+        r.skipValue(); return "";
+    }
+
+    private void parseCats(File f, List<Cat> out) throws Exception {
+        try (JsonReader r = new JsonReader(new InputStreamReader(new FileInputStream(f), "UTF-8"))) {
+            if (r.peek() != JsonToken.BEGIN_ARRAY) { r.skipValue(); return; }
+            r.beginArray();
+            while (r.hasNext()) {
+                Cat c = new Cat();
+                r.beginObject();
+                while (r.hasNext()) {
+                    String k = r.nextName();
+                    if (k.equals("category_id")) c.id = str(r);
+                    else if (k.equals("category_name")) c.name = str(r);
+                    else r.skipValue();
+                }
+                r.endObject();
+                if (c.id != null) { if (c.name == null) c.name = c.id; out.add(c); }
+            }
+            r.endArray();
+        }
+    }
+
+    private void parseStreams(File f, List<Ch> out) throws Exception {
+        try (JsonReader r = new JsonReader(new InputStreamReader(new FileInputStream(f), "UTF-8"))) {
+            if (r.peek() != JsonToken.BEGIN_ARRAY) { r.skipValue(); return; }
+            r.beginArray();
+            while (r.hasNext()) {
+                Ch c = new Ch();
+                r.beginObject();
+                while (r.hasNext()) {
+                    String k = r.nextName();
+                    switch (k) {
+                        case "stream_id": c.id = str(r); break;
+                        case "name": c.name = str(r); break;
+                        case "stream_icon": c.icon = str(r); break;
+                        case "category_id": if (c.cat == null || c.cat.isEmpty()) c.cat = str(r); else r.skipValue(); break;
+                        case "category_ids": if (c.cat == null || c.cat.isEmpty()) c.cat = str(r); else r.skipValue(); break;
+                        case "num": c.num = str(r); break;
+                        default: r.skipValue();
+                    }
+                }
+                r.endObject();
+                if (c.id != null && !c.id.isEmpty()) { if (c.name == null) c.name = ""; if (c.cat == null) c.cat = ""; out.add(c); }
+            }
+            r.endArray();
+        }
+    }
+
+    private void loadData(boolean force) {
+        status.setVisibility(View.VISIBLE);
+        status.setText("Loading channels…");
+        io.execute(() -> {
+            try {
+                File cf = listFile(catsName.isEmpty() ? "tv_cats.json" : catsName);
+                File sf = listFile(streamsName.isEmpty() ? "tv_streams.json" : streamsName);
+                long age = System.currentTimeMillis() - Math.min(cf.exists() ? cf.lastModified() : 0, sf.exists() ? sf.lastModified() : 0);
+                boolean have = cf.exists() && sf.exists() && cf.length() > 2 && sf.length() > 2;
+                if (force || !have || age > 7L * 24 * 3600e3) {
+                    download(apiUrl("get_live_categories"), cf);
+                    download(apiUrl("get_live_streams"), sf);
+                    have = true; age = 0;
+                }
+                ArrayList<Cat> c = new ArrayList<>(); ArrayList<Ch> s = new ArrayList<>();
+                parseCats(cf, c); parseStreams(sf, s);
+                final boolean refresh = age > 4L * 3600e3;
+                ui.post(() -> { setData(c, s); if (refresh) refreshQuietly(); });
+            } catch (Exception e) {
+                ui.post(() -> {
+                    status.setVisibility(View.VISIBLE);
+                    status.setText("Couldn't load the channels (" + (e.getMessage() == null ? "no connection" : e.getMessage()) + ").\nPress OK on Live TV to try again.");
+                    rail.getChildAt(1).setOnClickListener(v -> loadData(true));
+                    rail.getChildAt(1).requestFocus();
+                });
+            }
+        });
+    }
+
+    /** Saved lists are older than 4 hours: show them now, fetch fresh ones in the background. */
+    private void refreshQuietly() {
+        io.execute(() -> {
+            try {
+                File cf = listFile(catsName), sf = listFile(streamsName);
+                File cn = new File(cf.getPath() + ".new"), sn = new File(sf.getPath() + ".new");
+                download(apiUrl("get_live_categories"), cn);
+                download(apiUrl("get_live_streams"), sn);
+                ArrayList<Cat> c = new ArrayList<>(); ArrayList<Ch> s = new ArrayList<>();
+                parseCats(cn, c); parseStreams(sn, s);
+                if (s.isEmpty()) return;
+                cn.renameTo(cf); sn.renameTo(sf);
+                ui.post(() -> {   // only swap in when nothing is playing, so nothing jumps under you
+                    NativePlayerPlugin p = player();
+                    if (p == null || !p.hostIsOpen()) setData(c, s);
+                });
+            } catch (Exception ignored) { }
+        });
+    }
+
+    private void setData(List<Cat> c, List<Ch> s) {
+        cats.clear(); all.clear(); byId.clear();
+        HashMap<String, Integer> counts = new HashMap<>();
+        for (Ch ch : s) { all.add(ch); byId.put(ch.id, ch); Integer n = counts.get(ch.cat); counts.put(ch.cat, n == null ? 1 : n + 1); }
+        for (Cat x : c) { Integer n = counts.get(x.id); x.count = n == null ? 0 : n; cats.add(x); }
+        status.setVisibility(View.GONE);
+        rail.getChildAt(1).setOnClickListener(v -> focusChannels());
+        refreshCats();
+        focusStart();
+    }
+
+    private final ArrayList<Cat> catRows = new ArrayList<>();
+
+    private void refreshCats() {
+        catRows.clear();
+        catRows.add(special("__fav", "★ Favourites", fav.size()));
+        catRows.add(special("__rec", "Recently watched", recent.size()));
+        catRows.add(special("__all", "All channels", all.size()));
+        for (Cat c : cats) if (!hidden.contains(c.id) && c.count > 0) catRows.add(c);
+        catAdapter.notifyDataSetChanged();
+        if (curCat == null) {
+            String last = getContext().getSharedPreferences("iv", 0).getString("tvLastCat", null);
+            curCat = last != null && catIndex(last) >= 0 ? last : (catRows.size() > 3 ? catRows.get(3).id : "__all");
+        }
+        showCat(curCat, true);
+    }
+
+    private static Cat special(String id, String name, int n) { Cat c = new Cat(); c.id = id; c.name = name; c.count = n; return c; }
+
+    private int catIndex(String id) { for (int i = 0; i < catRows.size(); i++) if (catRows.get(i).id.equals(id)) return i; return -1; }
+
+    private List<Ch> listFor(String id) {
+        ArrayList<Ch> l = new ArrayList<>();
+        if (id.equals("__all")) l.addAll(all);
+        else if (id.equals("__fav")) { for (String f : fav) { Ch c = byId.get(f); if (c != null) l.add(c); } }
+        else if (id.equals("__rec")) { for (String f : recent) { Ch c = byId.get(f); if (c != null) l.add(c); } }
+        else for (Ch c : all) if (id.equals(c.cat)) l.add(c);
+        return l;
+    }
+
+    private void showCat(String id, boolean force) {
+        if (!force && id.equals(curCat)) return;
+        curCat = id;
+        getContext().getSharedPreferences("iv", 0).edit().putString("tvLastCat", id).apply();
+        curList = listFor(id);
+        chAdapter.notifyDataSetChanged();
+        catAdapter.notifyDataSetChanged();
+        status.setVisibility(curList.isEmpty() ? View.VISIBLE : View.GONE);
+        if (curList.isEmpty()) status.setText(id.equals("__fav") ? "No favourites yet.\nHold OK on a channel to add it." : id.equals("__rec") ? "Channels you watch show up here." : "No channels in this category.");
+        int pi = playingPosInCur();
+        chList.scrollToPosition(pi >= 0 ? pi : 0);
+    }
+
+    private int playingPosInCur() {
+        if (playingIdx < 0 || playingIdx >= playingList.size()) return -1;
+        Ch p = playingList.get(playingIdx);
+        if (curCat != null && curCat.equals(playingCat)) return playingIdx;
+        for (int i = 0; i < curList.size(); i++) if (curList.get(i) == p) return i;
+        return -1;
+    }
+
+    // ======================= focus =======================
+
+    private void focusStart() { ui.postDelayed(this::focusChannels, 60); }
+
+    private void focusChannels() {
+        if (curList.isEmpty()) { focusCats(); return; }
+        int pos = playingPosInCur();
+        if (pos < 0) {
+            LinearLayoutManager lm = (LinearLayoutManager) chList.getLayoutManager();
+            pos = Math.max(0, lm.findFirstVisibleItemPosition());
+        }
+        focusRow(chList, pos);
+    }
+
+    private void focusCats() { focusRow(catList, Math.max(0, catIndex(curCat))); }
+
+    private void focusRow(RecyclerView rv, int pos) {
+        RecyclerView.ViewHolder h = rv.findViewHolderForAdapterPosition(pos);
+        if (h != null) { h.itemView.requestFocus(); return; }
+        rv.scrollToPosition(pos);
+        rv.post(() -> { RecyclerView.ViewHolder h2 = rv.findViewHolderForAdapterPosition(pos); if (h2 != null) h2.itemView.requestFocus(); });
+    }
+
+    // ======================= playing =======================
+
+    private void play(int pos) {
+        if (pos < 0 || pos >= curList.size()) return;
+        NativePlayerPlugin p = player();
+        if (p == null) return;
+        Ch c = curList.get(pos);
+        boolean sameList = p.hostIsOpen() && curCat.equals(playingCat);
+        if (sameList && pos == playingIdx) { p.hostSetFull(true); return; }   // OK again: full screen
+        if (sameList) p.hostPlay(pos);
+        else {
+            JSONArray items = new JSONArray();
+            try {
+                for (Ch x : curList) items.put(new JSONObject().put("url", liveUrl(x.id)).put("title", x.name).put("id", x.id));
+            } catch (Exception ignored) { }
+            previewHint.setVisibility(View.GONE);
+            p.host = this;
+            p.hostOpen(items, pos, previewRect());
+            playingCat = curCat;
+            playingList = new ArrayList<>(curList);
+        }
+        setPlaying(pos);
+        addRecent(c.id);
+    }
+
+    private void setPlaying(int idx) {
+        int old = playingPosInCur();
+        playingIdx = idx;
+        int now = playingPosInCur();
+        if (old >= 0) chAdapter.notifyItemChanged(old);
+        if (now >= 0) chAdapter.notifyItemChanged(now);
+        if (idx >= 0 && idx < playingList.size()) showInfo(playingList.get(idx));
+    }
+
+    private void addRecent(String id) {
+        recent.remove(id);
+        recent.add(0, id);
+        while (recent.size() > 40) recent.remove(recent.size() - 1);
+        JSObject d = new JSObject(); d.put("list", new JSArray(recent)); notifyListeners("recent", d);
+    }
+
+    private void toggleFav(Ch c) {
+        if (fav.contains(c.id)) fav.remove(c.id); else fav.add(c.id);
+        JSObject d = new JSObject(); d.put("live", new JSArray(new ArrayList<>(fav))); notifyListeners("fav", d);
+        int fi = catIndex("__fav");
+        if (fi >= 0) { catRows.get(fi).count = fav.size(); catAdapter.notifyItemChanged(fi); }
+        if ("__fav".equals(curCat)) showCat("__fav", true); else chAdapter.notifyDataSetChanged();
+    }
+
+    private void longPress(int pos) {
+        if (pos < 0 || pos >= curList.size()) return;
+        Ch c = curList.get(pos);
+        NativePlayerPlugin p = player();
+        boolean playing = p != null && p.hostIsOpen() && pos == playingPosInCur();
+        ArrayList<String> opts = new ArrayList<>();
+        opts.add(playing ? "Full screen" : "Play full screen");
+        opts.add(fav.contains(c.id) ? "Remove from favourites" : "Add to favourites");
+        if (playing) { opts.add("Player options (aspect, quality, sound…)"); opts.add("Stop playing"); }
+        new AlertDialog.Builder(getActivity()).setTitle(c.name).setItems(opts.toArray(new String[0]), (d, w) -> {
+            String o = opts.get(w);
+            if (o.endsWith("ull screen")) { if (!playing) play(pos); NativePlayerPlugin pp = player(); if (pp != null) pp.hostSetFull(true); }
+            else if (o.contains("favourites")) toggleFav(c);
+            else if (o.startsWith("Player options")) { NativePlayerPlugin pp = player(); if (pp != null) pp.hostOptions(); }
+            else if (o.startsWith("Stop")) { NativePlayerPlugin pp = player(); if (pp != null) pp.hostClose(); }
+        }).show();
+    }
+
+    // ---------- what's on ----------
+    private Ch infoFor = null;
+    private final Runnable infoLoad = () -> { if (infoFor != null) loadEpg(infoFor); };
+
+    private void showInfo(Ch c) {
+        infoFor = c;
+        infoName.setText(c.name);
+        String[] hit = epgCache.get(c.id);
+        if (hit != null) { infoNow.setText(hit[0]); infoNext.setText(hit[1]); }
+        else { infoNow.setText(""); infoNext.setText(""); }
+        ui.removeCallbacks(infoLoad);
+        ui.postDelayed(infoLoad, 350);   // only ask once you stop on a channel
+    }
+
+    private static String b64(String s) {
+        if (s == null) return "";
+        try { return new String(Base64.decode(s, Base64.DEFAULT), "UTF-8"); } catch (Exception e) { return s; }
+    }
+
+    private static String hm(long t) {
+        java.text.SimpleDateFormat f = new java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault());
+        return f.format(new java.util.Date(t * 1000));
+    }
+
+    private void loadEpg(Ch c) {
+        if (epgCache.containsKey(c.id)) return;
+        io.execute(() -> {
+            String now = "", next = "";
+            try {
+                HttpURLConnection h = (HttpURLConnection) new URL(apiUrl("get_short_epg") + "&stream_id=" + c.id + "&limit=3").openConnection();
+                h.setConnectTimeout(8000); h.setReadTimeout(10000);
+                h.setRequestProperty("User-Agent", "IslandView/1.0 (Linux; Android)");
+                StringBuilder sb = new StringBuilder();
+                try (InputStreamReader r = new InputStreamReader(h.getInputStream(), "UTF-8")) { char[] b = new char[8192]; int n; while ((n = r.read(b)) > 0) sb.append(b, 0, n); }
+                JSONArray l = new JSONObject(sb.toString()).optJSONArray("epg_listings");
+                long t = System.currentTimeMillis() / 1000;
+                if (l != null) for (int i = 0; i < l.length(); i++) {
+                    JSONObject p = l.getJSONObject(i);
+                    long a = p.optLong("start_timestamp", 0), b = p.optLong("stop_timestamp", 0);
+                    if (b <= t) continue;
+                    String title = b64(p.optString("title"));
+                    String line = hm(a) + " – " + hm(b) + "   " + title;
+                    if (a <= t && now.isEmpty()) {
+                        String desc = b64(p.optString("description"));
+                        now = "Now: " + line + (desc.isEmpty() ? "" : "\n" + desc);
+                    } else if (next.isEmpty()) next = "Next: " + line;
+                }
+            } catch (Exception ignored) { }
+            final String fn = now.isEmpty() ? "No guide information for this channel" : now, fx = next;
+            ui.post(() -> {
+                epgCache.put(c.id, new String[]{fn, fx});
+                if (infoFor == c) { infoNow.setText(fn); infoNext.setText(fx); }
+            });
+        });
+    }
+
+    // ======================= player events =======================
+
+    @Override public void onZap(int index) { setPlaying(index); if (index >= 0 && index < playingList.size()) addRecent(playingList.get(index).id); }
+
+    @Override public void onFullscreen(boolean full) {
+        if (root == null) return;
+        root.setVisibility(full ? View.INVISIBLE : View.VISIBLE);   // nothing drawn behind the picture in full screen
+        if (!full) {
+            if (curCat != null && !curCat.equals(playingCat) && playingCat != null) showCat(playingCat, false);
+            ui.postDelayed(this::focusChannels, 80);
+        }
+    }
+
+    @Override public void onChannelsKey() { NativePlayerPlugin p = player(); if (p != null) p.hostSetFull(false); }
+
+    @Override public void onClosed() {
+        int old = playingPosInCur();
+        playingIdx = -1;
+        playingCat = null;
+        if (old >= 0) chAdapter.notifyItemChanged(old);
+        if (previewHint != null) previewHint.setVisibility(View.VISIBLE);
+        if (root != null && showing) { root.setVisibility(View.VISIBLE); ui.postDelayed(this::focusChannels, 80); }
+    }
+
+    // ======================= lists =======================
+
+    private final Runnable catSwitch = () -> { if (pendingCat != null) showCat(pendingCat, false); };
+    private String pendingCat = null;
+
+    class CatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
+        @NonNull @Override public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int type) {
+            LinearLayout row = new LinearLayout(parent.getContext());
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setFocusable(true);
+            row.setBackground(rowBg());
+            row.setPadding(dp(12), dp(10), dp(12), dp(10));
+            TextView name = text(15, TEXT, true);
+            name.setDuplicateParentStateEnabled(true);
+            name.setTextColor(textColors(TEXT));
+            TextView count = text(13, MUTED, false);
+            count.setDuplicateParentStateEnabled(true);
+            count.setTextColor(textColors(MUTED));
+            row.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
+            row.addView(count);
+            RecyclerView.LayoutParams lp = new RecyclerView.LayoutParams(-1, -2);
+            lp.bottomMargin = dp(2);
+            row.setLayoutParams(lp);
+            return new RecyclerView.ViewHolder(row) { };
+        }
+
+        @Override public void onBindViewHolder(@NonNull RecyclerView.ViewHolder h, int pos) {
+            Cat c = catRows.get(pos);
+            LinearLayout row = (LinearLayout) h.itemView;
+            ((TextView) row.getChildAt(0)).setText(c.name);
+            ((TextView) row.getChildAt(1)).setText(String.valueOf(c.count));
+            row.setSelected(c.id.equals(curCat));
+            row.setOnFocusChangeListener((v, has) -> {
+                if (!has) return;
+                int p = h.getBindingAdapterPosition();
+                if (p < 0 || p >= catRows.size()) return;
+                pendingCat = catRows.get(p).id;
+                ui.removeCallbacks(catSwitch);
+                ui.postDelayed(catSwitch, 220);   // switch the list once you stop moving
+            });
+            row.setOnClickListener(v -> {
+                int p = h.getBindingAdapterPosition();
+                if (p < 0) return;
+                ui.removeCallbacks(catSwitch);
+                showCat(catRows.get(p).id, false);
+                focusChannels();
+            });
+            row.setOnKeyListener((v, k, e) -> {
+                if (e.getAction() != KeyEvent.ACTION_DOWN) return false;
+                if (k == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                    ui.removeCallbacks(catSwitch);
+                    int p = h.getBindingAdapterPosition();
+                    if (p >= 0) showCat(catRows.get(p).id, false);
+                    focusChannels();
+                    return true;
+                }
+                if (k == KeyEvent.KEYCODE_DPAD_LEFT) { rail.getChildAt(1).requestFocus(); return true; }
+                return false;
+            });
+        }
+
+        @Override public int getItemCount() { return catRows.size(); }
+    }
+
+    class ChAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
+        @NonNull @Override public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int type) {
+            LinearLayout row = new LinearLayout(parent.getContext());
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setFocusable(true);
+            row.setBackground(rowBg());
+            row.setPadding(dp(8), dp(6), dp(12), dp(6));
+            TextView num = text(14, MUTED, false);
+            num.setDuplicateParentStateEnabled(true);
+            num.setTextColor(textColors(MUTED));
+            num.setGravity(Gravity.END);
+            row.addView(num, new LinearLayout.LayoutParams(dp(40), -2));
+            ImageView logo = new ImageView(parent.getContext());
+            logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            logo.setBackground(round(0xFF2A3546, dp(6)));
+            logo.setPadding(dp(3), dp(3), dp(3), dp(3));
+            LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(dp(64), dp(40));
+            llp.setMargins(dp(10), 0, dp(12), 0);
+            row.addView(logo, llp);
+            TextView name = text(16, TEXT, true);
+            name.setDuplicateParentStateEnabled(true);
+            row.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
+            TextView star = text(15, ACCENT, false);
+            star.setDuplicateParentStateEnabled(true);
+            row.addView(star);
+            RecyclerView.LayoutParams lp = new RecyclerView.LayoutParams(-1, -2);
+            lp.bottomMargin = dp(2);
+            row.setLayoutParams(lp);
+            return new RecyclerView.ViewHolder(row) { };
+        }
+
+        @Override public void onBindViewHolder(@NonNull RecyclerView.ViewHolder h, int pos) {
+            Ch c = curList.get(pos);
+            LinearLayout row = (LinearLayout) h.itemView;
+            boolean playing = pos == playingPosInCur();
+            ((TextView) row.getChildAt(0)).setText(c.num == null || c.num.isEmpty() ? String.valueOf(pos + 1) : c.num);
+            ImageView logo = (ImageView) row.getChildAt(1);
+            if (c.icon != null && c.icon.startsWith("http")) Glide.with(logo).load(c.icon).override(dp(64), dp(40)).fitCenter().into(logo);
+            else { Glide.with(logo).clear(logo); logo.setImageDrawable(null); }
+            TextView name = (TextView) row.getChildAt(2);
+            name.setText(playing ? "▶  " + c.name : c.name);
+            name.setTextColor(textColors(playing ? PLAYING : TEXT));
+            ((TextView) row.getChildAt(3)).setText(fav.contains(c.id) ? "★" : "");
+            ((TextView) row.getChildAt(3)).setTextColor(textColors(ACCENT));
+            row.setOnFocusChangeListener((v, has) -> { if (has) { int p = h.getBindingAdapterPosition(); if (p >= 0 && p < curList.size()) showInfo(curList.get(p)); } });
+            row.setOnClickListener(v -> play(h.getBindingAdapterPosition()));
+            row.setOnLongClickListener(v -> { longPress(h.getBindingAdapterPosition()); return true; });
+            row.setOnKeyListener((v, k, e) -> {
+                if (e.getAction() == KeyEvent.ACTION_DOWN && k == KeyEvent.KEYCODE_DPAD_LEFT) { focusCats(); return true; }
+                if (e.getAction() == KeyEvent.ACTION_DOWN && k == KeyEvent.KEYCODE_DPAD_RIGHT) return true;   // nothing focusable to the right
+                return false;
+            });
+        }
+
+        @Override public int getItemCount() { return curList.size(); }
+    }
+}

@@ -13,6 +13,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(NativePlayerPlugin.class);
         registerPlugin(AppUpdaterPlugin.class);
         registerPlugin(FastFetchPlugin.class);
+        registerPlugin(TvUiPlugin.class);
         super.onCreate(savedInstanceState);
     }
 
@@ -25,6 +26,15 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    private TvUiPlugin tvui() {
+        try {
+            PluginHandle h = getBridge() == null ? null : getBridge().getPlugin("TvUi");
+            return h == null ? null : (TvUiPlugin) h.getInstance();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     private boolean jsBusy = false;
     private long jsSentAt = 0;
 
@@ -32,6 +42,15 @@ public class MainActivity extends BridgeActivity {
     public boolean dispatchKeyEvent(KeyEvent e) {
         NativePlayerPlugin p = player();
         if (p != null && p.handleKey(e)) return true;
+        // native TV screen showing: Android's own focus handles the remote; Back has its own meaning
+        TvUiPlugin t = tvui();
+        if (t != null && t.active()) {
+            if (e.getKeyCode() == KeyEvent.KEYCODE_BACK || e.getKeyCode() == KeyEvent.KEYCODE_ESCAPE) {
+                if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) t.onBack();
+                return true;
+            }
+            return super.dispatchKeyEvent(e);
+        }
         // TV remote arrows go straight to the app's own navigation, whatever part of the screen
         // Android thinks has focus and whatever this TV calls the buttons
         String k = null;
