@@ -178,6 +178,29 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
         try { String v = t.optString(k, ""); return v.startsWith("#") && v.length() == 7 ? Color.parseColor(v) : def; } catch (Exception e) { return def; }
     }
 
+    private static int blend(int a, int b, float t) {   // t of a over b
+        return Color.rgb(Math.round(Color.red(a) * t + Color.red(b) * (1 - t)), Math.round(Color.green(a) * t + Color.green(b) * (1 - t)), Math.round(Color.blue(a) * t + Color.blue(b) * (1 - t)));
+    }
+
+    /** Where the remote is: a ring in the focus colour over a slightly lighter fill, like the phone app. */
+    private GradientDrawable ring(float r) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(blend(0xFFFFFFFF, BG, 0.10f));
+        g.setCornerRadius(r);
+        g.setStroke(dp(3), FOCUS);
+        return g;
+    }
+
+    /** The chosen category: tinted strip with a coloured left edge. */
+    private android.graphics.drawable.Drawable picked() {
+        GradientDrawable fill = round(blend(ACCENT, BG, 0.22f), dp(10));
+        GradientDrawable edge = round(ACCENT, dp(2));
+        android.graphics.drawable.LayerDrawable l = new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[]{fill, edge});
+        l.setLayerSize(1, dp(3), -1);
+        l.setLayerGravity(1, Gravity.START | Gravity.FILL_VERTICAL);
+        return l;
+    }
+
     private static double lum(int c) { return (0.299 * Color.red(c) + 0.587 * Color.green(c) + 0.114 * Color.blue(c)) / 255.0; }
 
     private String lastTheme = null;
@@ -268,7 +291,11 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
         if (root != null) return;
         android.app.Activity a = getActivity();
         root = new FrameLayout(a);
-        root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{PANEL2, BG, BG}));
+        GradientDrawable glow1 = new GradientDrawable(); glow1.setGradientType(GradientDrawable.RADIAL_GRADIENT);
+        glow1.setColors(new int[]{blend(ACCENT2, BG, 0.30f), BG & 0x00FFFFFF}); glow1.setGradientRadius(dp(560)); glow1.setGradientCenter(1f, 0f);
+        GradientDrawable glow2 = new GradientDrawable(); glow2.setGradientType(GradientDrawable.RADIAL_GRADIENT);
+        glow2.setColors(new int[]{blend(ACCENT, BG, 0.22f), BG & 0x00FFFFFF}); glow2.setGradientRadius(dp(420)); glow2.setGradientCenter(0f, 1f);
+        root.setBackground(new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[]{new ColorDrawable(BG), glow1, glow2}));
         root.setClickable(true);
         LinearLayout row = new LinearLayout(a);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -277,7 +304,7 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
         // menu
         rail = new LinearLayout(a);
         rail.setOrientation(LinearLayout.VERTICAL);
-        rail.setBackgroundColor(PANEL);
+        rail.setBackgroundColor(blend(PANEL, BG, 0.55f));
         rail.setPadding(dp(10), dp(16), dp(10), dp(10));
         LinearLayout brand = new LinearLayout(a);
         brand.setOrientation(LinearLayout.HORIZONTAL);
@@ -305,6 +332,18 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
         }
         row.addView(rail, new LinearLayout.LayoutParams(dp(150), -1));
 
+        // title row + lists
+        LinearLayout body = new LinearLayout(a);
+        body.setOrientation(LinearLayout.VERTICAL);
+        TextView pageTitle = text(28, TEXT, true);
+        pageTitle.setText("Live TV");
+        pageTitle.setPadding(dp(22), dp(14), 0, 0);
+        body.addView(pageTitle);
+        LinearLayout lists = new LinearLayout(a);
+        lists.setOrientation(LinearLayout.HORIZONTAL);
+        body.addView(lists, new LinearLayout.LayoutParams(-1, 0, 1));
+        row.addView(body, new LinearLayout.LayoutParams(0, -1, 1));
+
         // categories
         LinearLayout catCol = panel(a);
         TextView ct = text(13, MUTED, true);
@@ -319,12 +358,12 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
         catList.setAdapter(catAdapter);
         catCol.addView(catList, new LinearLayout.LayoutParams(-1, 0, 1));
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(dp(220), -1);
-        clp.setMargins(dp(12), dp(14), 0, dp(14));
-        row.addView(catCol, clp);
+        clp.setMargins(dp(10), dp(4), 0, dp(8));
+        lists.addView(catCol, clp);
 
         // channels
         LinearLayout chCol = panel(a);
-        chTitle = text(22, TEXT, true);
+        chTitle = text(17, TEXT, true);
         chTitle.setPadding(dp(8), 0, 0, 0);
         chCol.addView(chTitle);
         chSub = text(13, MUTED, false);
@@ -345,18 +384,24 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
         });
         chCol.addView(chList, new LinearLayout.LayoutParams(-1, 0, 1));
         LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(0, -1, 1);
-        hlp.setMargins(dp(12), dp(14), 0, dp(14));
-        row.addView(chCol, hlp);
+        hlp.setMargins(dp(10), dp(4), 0, dp(8));
+        lists.addView(chCol, hlp);
 
         // preview and what's on
         LinearLayout right = panel(a);
+        GradientDrawable rp = round(blend(0xFFFFFFFF, BG, 0.04f), dp(16));
+        rp.setStroke(dp(1), blend(LINE, BG, 0.7f));
+        right.setBackground(rp);
+        right.setPadding(dp(12), dp(12), dp(12), dp(12));
         preview = new FrameLayout(a);
         preview.setBackground(round(0xFF000000, dp(12)));
         preview.setClipToOutline(true);
         previewHint = text(14, 0xFFB8C2D3, false);
         previewHint.setSingleLine(false);
         previewHint.setGravity(Gravity.CENTER);
-        previewHint.setText("▶\nPick a channel and press OK");
+        previewHint.setText("▶\n\nSelect a channel");
+        previewHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        previewHint.setTypeface(Typeface.DEFAULT_BOLD);
         preview.addView(previewHint, new FrameLayout.LayoutParams(-1, -1));
         right.addView(preview, new LinearLayout.LayoutParams(-1, dp(190)));
         infoName = text(20, TEXT, true);
@@ -385,7 +430,7 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
         infoNext.setPadding(dp(2), dp(6), 0, 0);
         right.addView(infoNext);
         LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(dp(370), -1);
-        rlp.setMargins(dp(12), dp(14), dp(14), dp(14));
+        rlp.setMargins(dp(10), dp(16), dp(16), dp(16));
         row.addView(right, rlp);
         showInfoBlank();
 
@@ -403,7 +448,6 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
         LinearLayout c = new LinearLayout(a);
         c.setOrientation(LinearLayout.VERTICAL);
         c.setPadding(dp(10), dp(14), dp(10), dp(10));
-        c.setBackground(round(PANEL, dp(14)));
         return c;
     }
 
@@ -789,8 +833,8 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
         for (int i = 1; i < rail.getChildCount(); i++) {
             TextView t = (TextView) rail.getChildAt(i);
             boolean on = col == 0 && i == railSel, here = i == 1;
-            t.setBackground(on ? round(FOCUS, dp(10)) : here ? round(PANEL2, dp(10)) : new ColorDrawable(Color.TRANSPARENT));
-            t.setTextColor(on ? FOCUS_TEXT : here ? ACCENT : TEXT);
+            t.setBackground(on ? ring(dp(10)) : here ? round(blend(TEXT, BG, 0.10f), dp(10)) : new ColorDrawable(Color.TRANSPARENT));
+            t.setTextColor(here ? ACCENT : TEXT);
         }
     }
 
@@ -1024,10 +1068,10 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
             boolean hl = col == 1 && pos == catSel, here = c.id.equals(curCat);
             h.name.setText(c.name);
             h.count.setText(String.valueOf(c.count));
-            h.row.setBackground(hl ? round(FOCUS, dp(10)) : here ? round(PANEL2, dp(10)) : new ColorDrawable(Color.TRANSPARENT));
-            h.name.setTextColor(hl ? FOCUS_TEXT : here ? ACCENT : TEXT);
-            h.count.setTextColor(hl ? FOCUS_TEXT : MUTED);
-            h.count.setBackground(round(hl ? 0x22000000 : LINE, dp(8)));
+            h.row.setBackground(hl ? ring(dp(10)) : here ? picked() : new ColorDrawable(Color.TRANSPARENT));
+            h.name.setTextColor(TEXT);
+            h.count.setTextColor(MUTED);
+            h.count.setBackground(null);
             h.row.setOnClickListener(v -> { int p = h.getBindingAdapterPosition(); if (p < 0) return; col = 1; catSel = p; showCat(catRows.get(p).id, false); setCol(2); });
         }
 
@@ -1069,13 +1113,13 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
             mid.addView(now);
             LinearLayout bar = bar(a);
             LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, dp(3));
-            blp.rightMargin = dp(20);
+            blp.rightMargin = dp(120);
             mid.addView(bar, blp);
             row.addView(mid, new LinearLayout.LayoutParams(0, -2, 1));
             TextView star = text(16, ACCENT, false);
             row.addView(star);
             RecyclerView.LayoutParams lp = new RecyclerView.LayoutParams(-1, -2);
-            lp.bottomMargin = dp(4);
+            lp.bottomMargin = dp(2);
             row.setLayoutParams(lp);
             return new ChHolder(row, mark, num, logo, name, now, bar, star);
         }
@@ -1083,29 +1127,35 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
         @Override public void onBindViewHolder(@NonNull ChHolder h, int pos) {
             Ch c = curList.get(pos);
             boolean hl = col == 2 && pos == chSel, playing = pos == playingPosInCur();
-            h.row.setBackground(round(hl ? FOCUS : PANEL2, dp(10)));
+            if (hl) h.row.setBackground(ring(dp(10)));
+            else {
+                GradientDrawable line = new GradientDrawable(); line.setColor(blend(LINE, BG, 0.45f));
+                android.graphics.drawable.LayerDrawable d = new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[]{line});
+                d.setLayerHeight(0, dp(1)); d.setLayerGravity(0, Gravity.BOTTOM | Gravity.FILL_HORIZONTAL);
+                h.row.setBackground(d);
+            }
             h.mark.setBackground(playing ? round(PLAYING, dp(2)) : null);
             h.num.setText(c.num == null || c.num.isEmpty() ? String.valueOf(pos + 1) : c.num);
-            h.num.setTextColor(hl ? FOCUS_TEXT : MUTED);
-            h.logo.setBackground(round(hl ? 0x22000000 : LINE, dp(8)));
+            h.num.setTextColor(MUTED);
+            h.logo.setBackground(round(blend(0xFF000000, BG, 0.45f), dp(8)));
             if (c.icon != null && c.icon.startsWith("http")) Glide.with(h.logo).load(c.icon).override(dp(76), dp(46)).fitCenter().into(h.logo);
             else { Glide.with(h.logo).clear(h.logo); h.logo.setImageDrawable(null); }
             h.name.setText(playing ? "▶  " + c.name : c.name);
-            h.name.setTextColor(hl ? FOCUS_TEXT : playing ? PLAYING : TEXT);
+            h.name.setTextColor(playing ? PLAYING : TEXT);
             Epg g = guide.get(c.id);
             if (g != null && !g.now.isEmpty()) {
                 h.now.setText(hm(g.a) + "  " + g.now);
                 h.bar.setVisibility(View.VISIBLE);
-                setBar(h.bar, pct(g), hl ? FOCUS_TEXT : ACCENT);
-                h.bar.setBackground(round(hl ? 0x33000000 : LINE, dp(2)));
+                setBar(h.bar, pct(g), ACCENT);
+                h.bar.setBackground(round(blend(LINE, BG, 0.6f), dp(2)));
             } else {
                 h.now.setText(g != null && g.none ? "" : " ");
                 h.bar.setVisibility(View.INVISIBLE);
                 if (g == null) askRowGuide();
             }
-            h.now.setTextColor(hl ? FOCUS_TEXT : MUTED);
+            h.now.setTextColor(MUTED);
             h.star.setText(fav.contains(c.id) ? "★" : "");
-            h.star.setTextColor(hl ? FOCUS_TEXT : ACCENT);
+            h.star.setTextColor(ACCENT);
             h.row.setOnClickListener(v -> { int p = h.getBindingAdapterPosition(); if (p < 0) return; col = 2; chSel = p; redrawSelection(); play(p); });
             h.row.setOnLongClickListener(v -> { longPress(h.getBindingAdapterPosition()); return true; });
         }
