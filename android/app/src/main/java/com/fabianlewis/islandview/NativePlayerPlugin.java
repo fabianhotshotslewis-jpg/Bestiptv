@@ -1083,6 +1083,7 @@ public class NativePlayerPlugin extends Plugin {
         sysUrl = url;   // keep the last picture size until the new channel reports its own
         if (sysView == null) {
             sysView = new android.view.SurfaceView(getActivity());
+            sysBoxW = 0; sysBoxH = 0;
             box.addView(sysView, 1, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
             sysView.getHolder().addCallback(new android.view.SurfaceHolder.Callback() {
                 @Override public void surfaceCreated(android.view.SurfaceHolder h) {
@@ -1203,7 +1204,22 @@ public class NativePlayerPlugin extends Plugin {
         }
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(w, h, Gravity.CENTER);
         sysView.setLayoutParams(lp);
+        // Some TVs leave the built-in player's picture layer at its old size until the screen is redrawn:
+        // when the area really changed (full screen <-> preview), give the layer a fresh start at the new size.
+        if (bw != sysBoxW || bh != sysBoxH) {
+            boolean first = sysBoxW == 0;
+            sysBoxW = bw; sysBoxH = bh;
+            if (!first) {
+                final android.view.SurfaceView sv = sysView;
+                handler.post(() -> {
+                    if (sv != sysView || sv.getVisibility() != View.VISIBLE) return;
+                    sv.setVisibility(View.INVISIBLE);
+                    handler.post(() -> { if (sv == sysView && sysUrl != null) { sv.setVisibility(View.VISIBLE); sv.requestLayout(); } });
+                });
+            }
+        }
     }
+    private int sysBoxW = 0, sysBoxH = 0;
 
     // ---------------- lip sync ----------------
 
