@@ -1209,17 +1209,23 @@ public class NativePlayerPlugin extends Plugin {
         if (bw != sysBoxW || bh != sysBoxH) {
             boolean first = sysBoxW == 0;
             sysBoxW = bw; sysBoxH = bh;
-            if (!first) {
-                final android.view.SurfaceView sv = sysView;
-                handler.post(() -> {
-                    if (sv != sysView || sv.getVisibility() != View.VISIBLE) return;
-                    sv.setVisibility(View.INVISIBLE);
-                    handler.post(() -> { if (sv == sysView && sysUrl != null) { sv.setVisibility(View.VISIBLE); sv.requestLayout(); } });
-                });
+            if (!first && sysUrl != null) {
+                // restart the stream at the new size, the same as changing channel (reliable on these TVs)
+                final String u = sysUrl;
+                handler.removeCallbacks(sysRestart);
+                sysRestartUrl = u;
+                handler.postDelayed(sysRestart, 120);
             }
         }
     }
     private int sysBoxW = 0, sysBoxH = 0;
+    private String sysRestartUrl = null;
+    private final Runnable sysRestart = () -> {
+        if (sysRestartUrl == null || !sysRestartUrl.equals(sysUrl) || sysView == null) return;
+        releaseMp();
+        sysRetries = 0;
+        startSystem();
+    };
 
     // ---------------- lip sync ----------------
 
