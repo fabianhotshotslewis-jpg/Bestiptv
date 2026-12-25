@@ -2265,6 +2265,10 @@ async function checkUpdate(manual){
       upd = {build: n, url: a.browser_download_url, name: a.name};
       $('#updT').textContent = `A new version of IslandView is ready (build ${n}).`;
       $('#upd').classList.remove('hide'); setTopH();
+      // the TV screen drawn by the app covers the page: ask there
+      if(TVUI && TVUI.askUpdate && S.view === 'live' && nativeTvOn()){
+        TVUI.askUpdate({build: n}).then(r => { if(r && r.install) installUpdate(); }).catch(() => {});
+      }
       return;
     }
     if(manual) toast(`You have the latest version (build ${APP_BUILD}).`);

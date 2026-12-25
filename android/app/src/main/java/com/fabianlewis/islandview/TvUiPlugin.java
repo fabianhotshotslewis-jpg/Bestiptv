@@ -169,6 +169,22 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
         JSObject r = new JSObject(); r.put("tv", isTvDevice(getContext())); call.resolve(r);
     }
 
+    /** A new version is ready: ask on this screen (the page with the usual offer is hidden behind it). */
+    @PluginMethod
+    public void askUpdate(PluginCall call) {
+        final int b = call.getInt("build", 0);
+        getActivity().runOnUiThread(() -> {
+            if (!showing) { JSObject r = new JSObject(); r.put("install", false); call.resolve(r); return; }
+            new AlertDialog.Builder(getActivity())
+                    .setTitle("Update ready")
+                    .setMessage("A new version of IslandView is ready (build " + b + "). Install it now?")
+                    .setPositiveButton("Install", (d, w) -> { JSObject r = new JSObject(); r.put("install", true); call.resolve(r); })
+                    .setNegativeButton("Later", (d, w) -> { JSObject r = new JSObject(); r.put("install", false); call.resolve(r); })
+                    .setOnCancelListener(d -> { JSObject r = new JSObject(); r.put("install", false); call.resolve(r); })
+                    .show();
+        });
+    }
+
     @PluginMethod
     public void isShowing(PluginCall call) {
         JSObject r = new JSObject(); r.put("showing", showing); call.resolve(r);
