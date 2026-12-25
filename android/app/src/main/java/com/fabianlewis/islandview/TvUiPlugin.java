@@ -147,6 +147,23 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
         getActivity().runOnUiThread(() -> { leave(); call.resolve(); });
     }
 
+    /** Is this a TV? Asked of Android itself (a TV's web engine may claim to have touch). */
+    public static boolean isTvDevice(android.content.Context c) {
+        try {
+            android.app.UiModeManager m = (android.app.UiModeManager) c.getSystemService(android.content.Context.UI_MODE_SERVICE);
+            if (m != null && m.getCurrentModeType() == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION) return true;
+            android.content.pm.PackageManager pm = c.getPackageManager();
+            if (pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK)) return true;
+            if (pm.hasSystemFeature("android.hardware.type.television")) return true;
+            return !pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_TOUCHSCREEN) && !pm.hasSystemFeature("android.hardware.telephony");
+        } catch (Exception e) { return false; }
+    }
+
+    @PluginMethod
+    public void device(PluginCall call) {
+        JSObject r = new JSObject(); r.put("tv", isTvDevice(getContext())); call.resolve(r);
+    }
+
     @PluginMethod
     public void isShowing(PluginCall call) {
         JSObject r = new JSObject(); r.put("showing", showing); call.resolve(r);

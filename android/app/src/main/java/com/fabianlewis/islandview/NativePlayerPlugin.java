@@ -759,10 +759,7 @@ public class NativePlayerPlugin extends Plugin {
         notifyListeners("fullscreen", d);
     }
 
-    private boolean isTv() {
-        UiModeManager m = (UiModeManager) getContext().getSystemService(Context.UI_MODE_SERVICE);
-        return m != null && m.getCurrentModeType() == Configuration.UI_MODE_TYPE_TELEVISION;
-    }
+    private boolean isTv() { return TvUiPlugin.isTvDevice(getContext()); }
 
     private String currentUrl() {
         if (player == null) return null;
