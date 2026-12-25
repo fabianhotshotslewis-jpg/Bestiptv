@@ -2509,7 +2509,7 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
         playingCat = null;
         if (old >= 0) chAdapter.notifyItemChanged(old);
         if (previewHint != null) previewHint.setVisibility(View.VISIBLE);
-        if (root != null && showing) { root.setVisibility(View.VISIBLE); ui.postDelayed(this::focusChannels, 80); }
+        if (root != null && showing) { root.setVisibility(View.VISIBLE); if (screen.equals("live")) ui.postDelayed(this::focusChannels, 80); else redrawScreen(); }
     }
 
     // ======================= lists =======================
