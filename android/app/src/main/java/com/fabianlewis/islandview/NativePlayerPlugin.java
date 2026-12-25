@@ -1003,6 +1003,7 @@ public class NativePlayerPlugin extends Plugin {
         ViewGroup parent = (ViewGroup) box.getParent();
         if (parent != null) parent.removeView(box);
         box = null;
+        sysBoxListener = false;
         view = null;
         banner = null;
         bar = null;
@@ -1082,19 +1083,11 @@ public class NativePlayerPlugin extends Plugin {
         if (!sysTsOnly.contains(url)) url = asHls(url);
         sysUrl = url;   // keep the last picture size until the new channel reports its own
         if (sysView == null) {
-            sysView = new android.view.SurfaceView(getActivity());
             sysBoxW = 0; sysBoxH = 0;
-            box.addView(sysView, 1, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
-            sysView.getHolder().addCallback(new android.view.SurfaceHolder.Callback() {
-                @Override public void surfaceCreated(android.view.SurfaceHolder h) {
-                    if (mp != null) { try { mp.setDisplay(h); } catch (Exception ignored) { } }
-                    else if (pendingSys) startSystem();
-                }
-                @Override public void surfaceChanged(android.view.SurfaceHolder h, int f, int w, int hh) { }
-                @Override public void surfaceDestroyed(android.view.SurfaceHolder h) {
-                    if (mp != null) { try { mp.setDisplay(null); } catch (Exception ignored) { } }
-                }
-            });
+            makeSysView(new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
+        }
+        if (!sysBoxListener) {
+            sysBoxListener = true;
             box.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> { if (mp != null && (r - l != or - ol || b - t != ob - ot)) handler.post(this::applyAspect); });
         }
         View vs = view.getVideoSurfaceView();
@@ -1105,6 +1098,26 @@ public class NativePlayerPlugin extends Plugin {
         sysView.setVisibility(View.VISIBLE);
         android.view.Surface sf = sysView.getHolder().getSurface();
         if (sf != null && sf.isValid()) startSystem(); else pendingSys = true;
+    }
+
+    private boolean sysBoxListener = false;
+    // A brand-new picture layer: some TVs only show the built-in player's picture on a fresh surface
+    private void makeSysView(FrameLayout.LayoutParams lp) {
+        final android.view.SurfaceView sv = new android.view.SurfaceView(getActivity());
+        sysView = sv;
+        box.addView(sv, Math.min(1, box.getChildCount()), lp);
+        sv.getHolder().addCallback(new android.view.SurfaceHolder.Callback() {
+            @Override public void surfaceCreated(android.view.SurfaceHolder h) {
+                if (sysView != sv) return;
+                if (mp != null) { try { mp.setDisplay(h); } catch (Exception ignored) { } }
+                else if (pendingSys) startSystem();
+            }
+            @Override public void surfaceChanged(android.view.SurfaceHolder h, int f, int w, int hh) { }
+            @Override public void surfaceDestroyed(android.view.SurfaceHolder h) {
+                if (sysView != sv) return;
+                if (mp != null) { try { mp.setDisplay(null); } catch (Exception ignored) { } }
+            }
+        });
     }
 
     private void startSystem() {
@@ -1221,10 +1234,34 @@ public class NativePlayerPlugin extends Plugin {
     private int sysBoxW = 0, sysBoxH = 0;
     private String sysRestartUrl = null;
     private final Runnable sysRestart = () -> {
-        if (sysRestartUrl == null || !sysRestartUrl.equals(sysUrl) || sysView == null) return;
+        if (sysRestartUrl == null || !sysRestartUrl.equals(sysUrl) || sysView == null || box == null) return;
+        // Stop, swap in a brand-new picture layer at the new size, and start once that layer is ready
+        // (the same thing that happens when changing channel, which always shows the picture).
         releaseMp();
         sysRetries = 0;
-        startSystem();
+        android.view.SurfaceView old = sysView;
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) old.getLayoutParams();
+        int idx = box.indexOfChild(old);
+        box.removeView(old);
+        pendingSys = true;
+        final android.view.SurfaceView sv = new android.view.SurfaceView(getActivity());
+        sysView = sv;
+        box.addView(sv, idx < 0 ? Math.min(1, box.getChildCount()) : idx, new FrameLayout.LayoutParams(lp.width, lp.height, Gravity.CENTER));
+        sv.getHolder().addCallback(new android.view.SurfaceHolder.Callback() {
+            @Override public void surfaceCreated(android.view.SurfaceHolder h) {
+                if (sysView != sv) return;
+                if (mp != null) { try { mp.setDisplay(h); } catch (Exception ignored) { } }
+                else if (pendingSys) startSystem();
+            }
+            @Override public void surfaceChanged(android.view.SurfaceHolder h, int f, int w, int hh) { }
+            @Override public void surfaceDestroyed(android.view.SurfaceHolder h) {
+                if (sysView != sv) return;
+                if (mp != null) { try { mp.setDisplay(null); } catch (Exception ignored) { } }
+            }
+        });
+        // safety: if the new layer doesn't report ready, start anyway
+        final String u = sysUrl;
+        handler.postDelayed(() -> { if (sysView == sv && pendingSys && mp == null && u != null && u.equals(sysUrl)) startSystem(); }, 800);
     };
 
     // ---------------- lip sync ----------------
