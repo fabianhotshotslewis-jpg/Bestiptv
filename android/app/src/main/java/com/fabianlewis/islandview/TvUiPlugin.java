@@ -25,6 +25,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
+import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -118,8 +119,19 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
         addAll(recent, call.getArray("recent"));
         addAll(hidden, call.getArray("hidden"));
         vodName = call.getString("vodName", "");
+        vodCatsName = call.getString("vodCatsName", "");
+        serCatsName = call.getString("serCatsName", "");
+        favVod.clear(); favSer.clear(); hiddenVod.clear(); hiddenSer.clear();
+        addAll(favVod, call.getArray("favVod"));
+        addAll(favSer, call.getArray("favSeries"));
+        addAll(hiddenVod, call.getArray("hiddenVod"));
+        addAll(hiddenSer, call.getArray("hiddenSeries"));
+        resumeMap.clear();
+        JSArray rall = call.getArray("resumeAll");
+        if (rall != null) for (int i = 0; i < rall.length(); i++) { JSONObject o = rall.optJSONObject(i); if (o != null) resumeMap.put(o.optString("key"), new long[]{o.optLong("pos"), o.optLong("dur")}); }
         seriesName = call.getString("seriesName", "");
-        startHome = "home".equals(call.getString("start", "home"));
+        startScreen = call.getString("start", "home");
+        startHome = !"live".equals(startScreen);
         resume.clear();
         JSArray ra = call.getArray("resume");
         if (ra != null) for (int i = 0; i < ra.length(); i++) { JSONObject o = ra.optJSONObject(i); if (o != null) resume.add(o); }
@@ -149,7 +161,12 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
             wv.setFocusableInTouchMode(false);
             wv.setVisibility(View.INVISIBLE);   // nothing drawn behind = quicker
             if (all.isEmpty()) loadData(false); else { refreshCats(); if (onHome) fillHome(); else focusStart(); }
-            if (startHome) showHome(); else showLive();
+            if ("live".equals(startScreen)) showLive();
+            else if ("guide".equals(startScreen)) showGuide();
+            else if ("movies".equals(startScreen)) showBrowse("vod");
+            else if ("series".equals(startScreen)) showBrowse("series");
+            else if ("favs".equals(startScreen)) showFavs();
+            else showHome();
             call.resolve();
         });
     }
@@ -253,6 +270,9 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
 
     /** Back button on the native screen. */
     public void onBack() {
+        if (screen.equals("detail")) { closeDetail(); return; }
+        if (col == 0 && !screen.equals("home")) { col = 2; redrawRail(); redrawScreen(); return; }
+        if (!screen.equals("home") && !screen.equals("live")) { showHome(); return; }
         NativePlayerPlugin p = player();
         if (p != null && p.hostIsOpen()) { p.hostClose(); return; }   // first Back stops the preview
         new AlertDialog.Builder(getActivity())
@@ -348,7 +368,18 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
             t.setFocusable(false);
             t.setPadding(dp(12), dp(11), dp(12), dp(11));
             final String to = it[0];
-            t.setOnClickListener(v -> { if (to.equals("live")) showLive(); else if (to.equals("home")) showHome(); else nav(to); });
+            t.setOnClickListener(v -> {
+                switch (to) {
+                    case "live": showLive(); break;
+                    case "home": showHome(); break;
+                    case "guide": showGuide(); break;
+                    case "movies": showBrowse("vod"); break;
+                    case "series": showBrowse("series"); break;
+                    case "favs": showFavs(); break;
+                    case "search": askSearch(); break;
+                    default: nav(to);
+                }
+            });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
             lp.bottomMargin = dp(4);
             rail.addView(t, lp);
@@ -458,7 +489,11 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
         LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(dp(370), -1);
         rlp.setMargins(dp(10), dp(16), dp(16), dp(16));
         liveArea.addView(right, rlp);
+        rightPane = right;
+        buildGuidePane(a);
         buildHome(a, row);
+        buildBrowse(a, row);
+        buildDetail(a, row);
         showInfoBlank();
 
         ViewGroup content = a.findViewById(android.R.id.content);
@@ -778,6 +813,10 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
     private int col = 2;          // 0 menu, 1 categories, 2 channels
     private int railSel = 2, catSel = 0, chSel = 0;
     static final int RAIL_HOME = 1, RAIL_LIVE = 2;
+    private String screen = "home", startScreen = "home";
+    private int railFor(String sc) {
+        switch (sc) { case "home": return 1; case "live": return 2; case "guide": return 3; case "movies": return 4; case "series": return 5; case "favs": return 6; case "search": return 7; default: return -1; }
+    }
     private long okDownAt = 0;
     private boolean okLong = false;
     private final Runnable okLongR = () -> { okLong = true; selectLong(); };
@@ -798,12 +837,16 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
             return true;
         }
         if (!down) return k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_DPAD_DOWN || k == KeyEvent.KEYCODE_DPAD_LEFT || k == KeyEvent.KEYCODE_DPAD_RIGHT;
+        if (col != 0 && (screen.equals("movies") || screen.equals("series"))) { if (browseKey(k)) return true; }
+        else if (col != 0 && screen.equals("detail")) { if (detailKey(k)) return true; }
+        else if (screen.equals("guide") && (col == 3 || (col == 2 && k == KeyEvent.KEYCODE_DPAD_RIGHT))) { if (guideKey(k)) return true; }
+        else if (col == 0 && k == KeyEvent.KEYCODE_DPAD_RIGHT && !onHome && !screen.equals("live") && !screen.equals("guide")) { col = screen.equals("detail") ? 2 : 2; redrawRail(); redrawScreen(); return true; }
         switch (k) {
             case KeyEvent.KEYCODE_DPAD_UP: move(-1); return true;
             case KeyEvent.KEYCODE_DPAD_DOWN: move(1); return true;
             case KeyEvent.KEYCODE_PAGE_UP: case KeyEvent.KEYCODE_CHANNEL_UP: move(-8); return true;
             case KeyEvent.KEYCODE_PAGE_DOWN: case KeyEvent.KEYCODE_CHANNEL_DOWN: move(8); return true;
-            case KeyEvent.KEYCODE_DPAD_LEFT: if (onHome && col != 0) { if (!homeMove(0, -1)) { col = 0; railSel = RAIL_HOME; redrawRail(); redrawHome(); } } else setCol(col - 1); return true;
+            case KeyEvent.KEYCODE_DPAD_LEFT: if (onHome && col != 0) { if (!homeMove(0, -1)) { col = 0; railSel = Math.max(1, railFor(screen)); redrawRail(); redrawHome(); } } else setCol(col - 1); return true;
             case KeyEvent.KEYCODE_DPAD_RIGHT: if (onHome) { if (col == 0) { col = 2; redrawRail(); redrawHome(); } else homeMove(0, 1); } else setCol(col + 1); return true;
             case KeyEvent.KEYCODE_MENU: selectLong(); return true;
         }
@@ -837,17 +880,23 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
         if (curList.isEmpty()) return;
         int old = chSel;
         chSel = Math.max(0, Math.min(curList.size() - 1, chSel + d));
-        if (old != chSel) { chAdapter.notifyItemChanged(old); chAdapter.notifyItemChanged(chSel); keepVisible(chList, chSel); showInfo(curList.get(chSel)); }
+        if (old != chSel) { chAdapter.notifyItemChanged(old); chAdapter.notifyItemChanged(chSel); keepVisible(chList, chSel); showInfo(curList.get(chSel)); if (screen.equals("guide")) loadScheduleSoon(curList.get(chSel)); }
     }
 
     private void selectOk() {
         if (col == 0) { View v = rail.getChildAt(railSel); if (v != null) v.performClick(); return; }
         if (onHome) { homeOk(); return; }
+        if (screen.equals("movies") || screen.equals("series")) { browseOk(); return; }
+        if (screen.equals("detail")) { detailOk(); return; }
+        if (screen.equals("guide")) { guideOk(); return; }
         if (col == 1) { ui.removeCallbacks(catSwitch); if (catSel < catRows.size()) showCat(catRows.get(catSel).id, false); setCol(2); return; }
         play(chSel);
     }
 
-    private void selectLong() { if (!onHome && col == 2) longPress(chSel); }
+    private void selectLong() {
+        if ((screen.equals("movies") || screen.equals("series")) && col == 2) { browseFav(); return; }
+        if (screen.equals("live") && col == 2) longPress(chSel);
+    }
 
     /** Keep the highlighted row in the middle part of the list. */
     private void keepVisible(RecyclerView rv, int pos) {
@@ -863,10 +912,17 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
     private void redrawRail() {
         for (int i = 1; i < rail.getChildCount(); i++) {
             TextView t = (TextView) rail.getChildAt(i);
-            boolean on = col == 0 && i == railSel, here = i == (onHome ? RAIL_HOME : RAIL_LIVE);
+            boolean on = col == 0 && i == railSel, here = i == railFor(screen);
             t.setBackground(on ? ring(dp(10)) : here ? round(blend(TEXT, BG, 0.10f), dp(10)) : new ColorDrawable(Color.TRANSPARENT));
             t.setTextColor(here ? ACCENT : TEXT);
         }
+    }
+
+    private void redrawScreen() {
+        if (onHome) redrawHome();
+        else if (screen.equals("movies") || screen.equals("series")) redrawBrowse();
+        else if (screen.equals("detail")) redrawDetail();
+        else redrawSelection();
     }
 
     private void redrawSelection() {
@@ -881,8 +937,8 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
 
 
     // ======================= Home (like the classic Home screen) =======================
-    static class Vod { String id, name, icon, ext, cat; long added; }
-    static class Ser { String id, name, cover; long mod; }
+    static class Vod { String id, name, icon, ext, cat, rating; long added; }
+    static class Ser { String id, name, cover, cat, rating; long mod; }
     static class Hero { String tag, title, desc, img, logo; boolean live; Ch ch; Vod vod; long start; }
     static class Tile { int kind; Ch ch; Vod vod; Ser ser; long pos, dur; }   // kind 0 channel, 1 film, 2 series
 
@@ -914,6 +970,10 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
         homeCol.setOrientation(LinearLayout.VERTICAL);
         homeCol.setPadding(dp(18), dp(16), dp(18), dp(24));
         homeArea.addView(homeCol, new FrameLayout.LayoutParams(-1, -2));
+        rowsTitle = text(28, TEXT, true);
+        rowsTitle.setPadding(dp(4), 0, 0, dp(4));
+        rowsTitle.setVisibility(View.GONE);
+        homeCol.addView(rowsTitle);
         row.addView(homeArea, new LinearLayout.LayoutParams(0, -1, 1));
         homeArea.setVisibility(View.GONE);
 
@@ -964,11 +1024,23 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
         homeCol.addView(heroBox, new LinearLayout.LayoutParams(-1, dp(300)));
     }
 
-    private void showHome() {
+    private void hideAreas() {
         NativePlayerPlugin p = player();
         if (p != null && p.hostIsOpen() && !p.hostIsFull()) p.hostClose();   // the preview lives on Live TV
-        onHome = true;
+        ui.removeCallbacks(heroNext);
         liveArea.setVisibility(View.GONE);
+        homeArea.setVisibility(View.GONE);
+        if (browseArea != null) browseArea.setVisibility(View.GONE);
+        if (detailArea != null) detailArea.setVisibility(View.GONE);
+    }
+
+    private void showHome() {
+        hideAreas();
+        screen = "home";
+        rowsTitle.setVisibility(View.GONE);
+        if (!homeIsHome) homeFilled = false;
+        homeIsHome = true;
+        onHome = true;
         homeArea.setVisibility(View.VISIBLE);
         col = 2; hRow = 0; hItem = 0;
         if (!homeFilled && !all.isEmpty()) fillHome();
@@ -978,9 +1050,13 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
     }
 
     private void showLive() {
+        boolean wasGuide = screen.equals("guide");
+        if (!screen.equals("live") && !wasGuide) hideAreas();
+        else { ui.removeCallbacks(heroNext); homeArea.setVisibility(View.GONE); }
+        screen = "live";
         onHome = false;
-        ui.removeCallbacks(heroNext);
-        homeArea.setVisibility(View.GONE);
+        guidePane.setVisibility(View.GONE);
+        rightPane.setVisibility(View.VISIBLE);
         liveArea.setVisibility(View.VISIBLE);
         redrawRail();
         focusChannels();
@@ -1123,14 +1199,15 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
                 if (hItem == 0) playChannelFromHome(h.ch);
                 else { toggleFav(h.ch); drawHero(); }
             } else if (h.vod != null) {
-                if (hItem == 0) openFilm(h.vod, true, h.start); else openFilm(h.vod, false, 0);
+                if (hItem == 0) playFilm(h.vod.id, h.vod.name, h.vod.ext);
+                else openDetail("vod", h.vod.id, h.vod.name, h.vod.icon, h.vod.ext);
             }
             return;
         }
         Tile t = rows.get(hRow - 1).get(hItem);
         if (t.kind == 0) playChannelFromHome(t.ch);
-        else if (t.kind == 1) openFilm(t.vod, t.pos > 0, t.pos);
-        else { leave(); JSObject d = new JSObject(); d.put("id", t.ser.id); notifyListeners("openSeries", d); }
+        else if (t.kind == 1) openDetail("vod", t.vod.id, t.vod.name, t.vod.icon, t.vod.ext);
+        else openDetail("series", t.ser.id, t.ser.name, t.ser.cover, null);
     }
 
     /** A channel picked on Home: Live TV opens on its category and plays it in the preview. */
@@ -1169,6 +1246,8 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
                         case "name": v.name = str(r); break;
                         case "stream_icon": v.icon = str(r); break;
                         case "container_extension": v.ext = str(r); break;
+                        case "category_id": v.cat = str(r); break;
+                        case "rating": v.rating = str(r); break;
                         case "added": try { v.added = Long.parseLong(str(r)); } catch (Exception e) { v.added = 0; } break;
                         default: r.skipValue();
                     }
@@ -1193,6 +1272,8 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
                         case "series_id": v.id = str(r); break;
                         case "name": v.name = str(r); break;
                         case "cover": v.cover = str(r); break;
+                        case "category_id": v.cat = str(r); break;
+                        case "rating": v.rating = str(r); break;
                         case "last_modified": try { v.mod = Long.parseLong(str(r)); } catch (Exception e) { v.mod = 0; } break;
                         default: r.skipValue();
                     }
@@ -1214,9 +1295,8 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
         if (vodLoading) return;
         vodLoading = true;
         io.execute(() -> {
-            ArrayList<Vod> vod = new ArrayList<>(); ArrayList<Ser> ser = new ArrayList<>();
-            try { parseVod(fresh(vodName, "get_vod_streams"), vod); } catch (Exception ignored) { }
-            try { parseSeries(fresh(seriesName, "get_series"), ser); } catch (Exception ignored) { }
+            ensureMedia();
+            ArrayList<Vod> vod = new ArrayList<>(vodAll); ArrayList<Ser> ser = new ArrayList<>(serAll);
             HashMap<String, Vod> vById = new HashMap<>();
             for (Vod v : vod) vById.put(v.id, v);
             // continue watching (from the app's saved positions)
@@ -1266,6 +1346,7 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
             }
             ui.post(() -> {
                 vodLoading = false;
+                if (!screen.equals("home")) { homeFilled = false; return; }
                 if (!cont.isEmpty()) addRow("Continue watching", cont);
                 if (!nv.isEmpty()) addRow("New movies", nv);
                 if (!sv.isEmpty()) addRow("New episodes", sv);
@@ -1348,6 +1429,870 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
         }
 
         @Override public int getItemCount() { return rows.get(row).size(); }
+    }
+
+    // ======================= shared film / series data =======================
+    static class MCat { String id, name; int count; }
+    private String vodCatsName = "", serCatsName = "";
+    private final LinkedHashSet<String> favVod = new LinkedHashSet<>(), favSer = new LinkedHashSet<>();
+    private final HashSet<String> hiddenVod = new HashSet<>(), hiddenSer = new HashSet<>();
+    private final HashMap<String, long[]> resumeMap = new HashMap<>();   // "vod:id" / "ep:id" -> {pos, dur} seconds
+    private final ArrayList<String> playKeys = new ArrayList<>();        // what's playing, for saving the position
+    private final ArrayList<Vod> vodAll = new ArrayList<>();
+    private final ArrayList<Ser> serAll = new ArrayList<>();
+    private final ArrayList<MCat> vodCats = new ArrayList<>(), serCats = new ArrayList<>();
+    private volatile boolean mediaReady = false;
+    private TextView rowsTitle;
+    private boolean homeIsHome = true;
+
+    /** Films, series and their categories, read once (runs on a background thread). */
+    private synchronized void ensureMedia() {
+        if (mediaReady) return;
+        ArrayList<Vod> v = new ArrayList<>(); ArrayList<Ser> s = new ArrayList<>();
+        ArrayList<Cat> vc = new ArrayList<>(), sc = new ArrayList<>();
+        try { parseVod(fresh(vodName, "get_vod_streams"), v); } catch (Exception ignored) { }
+        try { parseSeries(fresh(seriesName, "get_series"), s); } catch (Exception ignored) { }
+        try { parseCats(fresh(vodCatsName, "get_vod_categories"), vc); } catch (Exception ignored) { }
+        try { parseCats(fresh(serCatsName, "get_series_categories"), sc); } catch (Exception ignored) { }
+        HashMap<String, Integer> nv = new HashMap<>(), ns = new HashMap<>();
+        for (Vod x : v) { Integer n = nv.get(x.cat); nv.put(x.cat, n == null ? 1 : n + 1); }
+        for (Ser x : s) { Integer n = ns.get(x.cat); ns.put(x.cat, n == null ? 1 : n + 1); }
+        ArrayList<MCat> mv = new ArrayList<>(), ms = new ArrayList<>();
+        for (Cat c : vc) { Integer n = nv.get(c.id); if (n != null && n > 0) { MCat m = new MCat(); m.id = c.id; m.name = c.name; m.count = n; mv.add(m); } }
+        for (Cat c : sc) { Integer n = ns.get(c.id); if (n != null && n > 0) { MCat m = new MCat(); m.id = c.id; m.name = c.name; m.count = n; ms.add(m); } }
+        java.util.Collections.sort(v, (x, y) -> Long.compare(y.added, x.added));
+        java.util.Collections.sort(s, (x, y) -> Long.compare(y.mod, x.mod));
+        synchronized (vodAll) { vodAll.clear(); vodAll.addAll(v); serAll.clear(); serAll.addAll(s); vodCats.clear(); vodCats.addAll(mv); serCats.clear(); serCats.addAll(ms); }
+        mediaReady = true;
+    }
+
+    private void withMedia(Runnable then) {
+        if (mediaReady) { then.run(); return; }
+        io.execute(() -> { ensureMedia(); ui.post(then); });
+    }
+
+    private String movieUrl(String id, String ext) {
+        try { return server + "/movie/" + URLEncoder.encode(user, "UTF-8") + "/" + URLEncoder.encode(pass, "UTF-8") + "/" + id + "." + (ext == null || ext.isEmpty() ? "mp4" : ext); } catch (Exception e) { return ""; }
+    }
+
+    private String episodeUrl(String id, String ext) {
+        try { return server + "/series/" + URLEncoder.encode(user, "UTF-8") + "/" + URLEncoder.encode(pass, "UTF-8") + "/" + id + "." + (ext == null || ext.isEmpty() ? "mp4" : ext); } catch (Exception e) { return ""; }
+    }
+
+    private String getText(String url) throws Exception {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        c.setConnectTimeout(8000); c.setReadTimeout(15000);
+        c.setRequestProperty("User-Agent", "IslandView/1.0 (Linux; Android)");
+        StringBuilder sb = new StringBuilder();
+        try (InputStreamReader r = new InputStreamReader(c.getInputStream(), "UTF-8")) { char[] b = new char[8192]; int n; while ((n = r.read(b)) > 0) sb.append(b, 0, n); }
+        return sb.toString();
+    }
+
+    private void toast(String m) { android.widget.Toast.makeText(getActivity(), m, android.widget.Toast.LENGTH_LONG).show(); }
+
+    private void favKind(String kind, String id) {
+        LinkedHashSet<String> set = kind.equals("vod") ? favVod : favSer;
+        boolean had = set.contains(id);
+        if (had) set.remove(id); else set.add(id);
+        toast(had ? "Removed from favourites" : "Added to favourites");
+        JSObject d = new JSObject(); d.put("kind", kind); d.put("list", new JSArray(new ArrayList<>(set)));
+        notifyListeners("favKind", d);
+    }
+
+    // ======================= Movies / Series: categories + poster grid =======================
+    private LinearLayout browseArea;
+    private RecyclerView bCatList, bGrid;
+    private TextView bTitle, bSub, bStatus;
+    private String bKind = "vod", bCat = "__all";
+    private final ArrayList<MCat> bCats = new ArrayList<>();
+    private final ArrayList<Object> bItems = new ArrayList<>();   // Vod or Ser
+    private int bCatSel = 0, bSel = 0;
+    static final int GRID_COLS = 6;
+
+    private void buildBrowse(android.app.Activity a, LinearLayout row) {
+        browseArea = new LinearLayout(a);
+        browseArea.setOrientation(LinearLayout.HORIZONTAL);
+        browseArea.setVisibility(View.GONE);
+        row.addView(browseArea, new LinearLayout.LayoutParams(0, -1, 1));
+        LinearLayout catCol = panel(a);
+        TextView ct = text(13, MUTED, true); ct.setText("CATEGORIES"); ct.setLetterSpacing(0.08f); ct.setPadding(dp(8), 0, 0, dp(10));
+        catCol.addView(ct);
+        bCatList = new RecyclerView(a);
+        bCatList.setLayoutManager(new LinearLayoutManager(a));
+        bCatList.setItemAnimator(null);
+        bCatList.setAdapter(new BCatAdapter());
+        catCol.addView(bCatList, new LinearLayout.LayoutParams(-1, 0, 1));
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(dp(230), -1);
+        clp.setMargins(dp(10), dp(16), 0, dp(8));
+        browseArea.addView(catCol, clp);
+        LinearLayout gridCol = panel(a);
+        bTitle = text(28, TEXT, true); bTitle.setPadding(dp(6), 0, 0, 0);
+        gridCol.addView(bTitle);
+        bSub = text(14, MUTED, false); bSub.setPadding(dp(6), dp(2), 0, dp(10));
+        gridCol.addView(bSub);
+        bStatus = text(15, MUTED, false); bStatus.setSingleLine(false); bStatus.setPadding(dp(6), dp(8), 0, 0);
+        gridCol.addView(bStatus);
+        bGrid = new RecyclerView(a);
+        bGrid.setLayoutManager(new GridLayoutManager(a, GRID_COLS));
+        bGrid.setItemAnimator(null);
+        bGrid.setItemViewCacheSize(24);
+        bGrid.setAdapter(new GridAdapter());
+        gridCol.addView(bGrid, new LinearLayout.LayoutParams(-1, 0, 1));
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(0, -1, 1);
+        glp.setMargins(dp(10), dp(16), dp(16), dp(8));
+        browseArea.addView(gridCol, glp);
+    }
+
+    private void showBrowse(String kind) {
+        hideAreas();
+        screen = kind.equals("vod") ? "movies" : "series";
+        onHome = false;
+        bKind = kind;
+        browseArea.setVisibility(View.VISIBLE);
+        bTitle.setText(kind.equals("vod") ? "Movies" : "Series");
+        bSub.setText("");
+        bStatus.setVisibility(View.VISIBLE);
+        bStatus.setText("Loading…");
+        bItems.clear(); bCats.clear();
+        bGrid.getAdapter().notifyDataSetChanged(); bCatList.getAdapter().notifyDataSetChanged();
+        col = 2; redrawRail();
+        withMedia(() -> {
+            if (!screen.equals(kind.equals("vod") ? "movies" : "series")) return;
+            bCats.clear();
+            bCats.add(mcat("__all", kind.equals("vod") ? "Recently added" : "Recently updated", kind.equals("vod") ? vodAll.size() : serAll.size()));
+            bCats.add(mcat("__fav", "★ Favourites", kind.equals("vod") ? favVod.size() : favSer.size()));
+            if (kind.equals("vod")) { int n = 0; for (String k : resumeMap.keySet()) if (k.startsWith("vod:")) n++; bCats.add(mcat("__cont", "Continue watching", n)); }
+            HashSet<String> hid = kind.equals("vod") ? hiddenVod : hiddenSer;
+            for (MCat c : kind.equals("vod") ? vodCats : serCats) if (!hid.contains(c.id)) bCats.add(c);
+            String last = getContext().getSharedPreferences("iv", 0).getString("tvCat_" + kind, "__all");
+            bCatSel = 0;
+            for (int i = 0; i < bCats.size(); i++) if (bCats.get(i).id.equals(last)) bCatSel = i;
+            bCatList.getAdapter().notifyDataSetChanged();
+            showBCat(bCats.get(bCatSel).id);
+        });
+    }
+
+    private static MCat mcat(String id, String name, int n) { MCat m = new MCat(); m.id = id; m.name = name; m.count = n; return m; }
+
+    private void showBCat(String id) {
+        bCat = id;
+        getContext().getSharedPreferences("iv", 0).edit().putString("tvCat_" + bKind, id).apply();
+        bItems.clear();
+        boolean vod = bKind.equals("vod");
+        if (id.equals("__fav")) {
+            if (vod) { for (Vod v : vodAll) if (favVod.contains(v.id)) bItems.add(v); }
+            else for (Ser x : serAll) if (favSer.contains(x.id)) bItems.add(x);
+        } else if (id.equals("__cont")) {
+            for (Vod v : vodAll) { long[] r = resumeMap.get("vod:" + v.id); if (r != null && r[0] > 30 && (r[1] == 0 || r[0] < r[1] * 0.95)) bItems.add(v); }
+        } else if (id.equals("__all")) {
+            if (vod) bItems.addAll(vodAll.subList(0, Math.min(600, vodAll.size()))); else bItems.addAll(serAll.subList(0, Math.min(600, serAll.size())));
+        } else {
+            if (vod) { for (Vod v : vodAll) if (id.equals(v.cat)) bItems.add(v); }
+            else for (Ser x : serAll) if (id.equals(x.cat)) bItems.add(x);
+        }
+        MCat c = null; for (MCat m : bCats) if (m.id.equals(id)) c = m;
+        bSub.setText((c != null ? c.name + "   ·   " : "") + bItems.size() + (vod ? " films" : " series"));
+        bStatus.setVisibility(bItems.isEmpty() ? View.VISIBLE : View.GONE);
+        bStatus.setText(id.equals("__fav") ? "No favourites yet. Hold OK on a poster to add it." : "Nothing here.");
+        bSel = 0;
+        bGrid.getAdapter().notifyDataSetChanged();
+        bGrid.scrollToPosition(0);
+        bCatList.getAdapter().notifyDataSetChanged();
+    }
+
+    private final Runnable bCatSwitch = () -> { if (bCatSel < bCats.size() && !bCats.get(bCatSel).id.equals(bCat)) showBCat(bCats.get(bCatSel).id); };
+
+    private boolean browseKey(int k) {
+        if (col == 1) {   // categories
+            if (k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_DPAD_DOWN) {
+                int old = bCatSel;
+                bCatSel = Math.max(0, Math.min(bCats.size() - 1, bCatSel + (k == KeyEvent.KEYCODE_DPAD_DOWN ? 1 : -1)));
+                if (old != bCatSel) { bCatList.getAdapter().notifyItemChanged(old); bCatList.getAdapter().notifyItemChanged(bCatSel); keepVisible(bCatList, bCatSel); ui.removeCallbacks(bCatSwitch); ui.postDelayed(bCatSwitch, 250); }
+                return true;
+            }
+            if (k == KeyEvent.KEYCODE_DPAD_RIGHT) { ui.removeCallbacks(bCatSwitch); bCatSwitch.run(); if (!bItems.isEmpty()) { col = 2; redrawBrowse(); } return true; }
+            if (k == KeyEvent.KEYCODE_DPAD_LEFT) { col = 0; railSel = railFor(screen); redrawRail(); redrawBrowse(); return true; }
+            return false;
+        }
+        // poster grid
+        int n = bItems.size();
+        int to = bSel;
+        switch (k) {
+            case KeyEvent.KEYCODE_DPAD_UP: to = bSel - GRID_COLS; break;
+            case KeyEvent.KEYCODE_DPAD_DOWN: to = Math.min(n - 1, bSel + GRID_COLS); break;
+            case KeyEvent.KEYCODE_PAGE_UP: case KeyEvent.KEYCODE_CHANNEL_UP: to = bSel - GRID_COLS * 3; break;
+            case KeyEvent.KEYCODE_PAGE_DOWN: case KeyEvent.KEYCODE_CHANNEL_DOWN: to = Math.min(n - 1, bSel + GRID_COLS * 3); break;
+            case KeyEvent.KEYCODE_DPAD_LEFT:
+                if (bSel % GRID_COLS == 0) { col = 1; redrawBrowse(); return true; }
+                to = bSel - 1; break;
+            case KeyEvent.KEYCODE_DPAD_RIGHT: to = Math.min(n - 1, bSel + 1); break;
+            default: return false;
+        }
+        if (to < 0) to = bSel % GRID_COLS == bSel ? bSel : Math.max(0, to);
+        if (to != bSel && to >= 0 && to < n) {
+            int old = bSel; bSel = to;
+            bGrid.getAdapter().notifyItemChanged(old); bGrid.getAdapter().notifyItemChanged(bSel);
+            GridLayoutManager lm = (GridLayoutManager) bGrid.getLayoutManager();
+            int first = lm.findFirstCompletelyVisibleItemPosition(), last = lm.findLastCompletelyVisibleItemPosition();
+            if (first < 0 || bSel < first || bSel > last) lm.scrollToPositionWithOffset(bSel - bSel % GRID_COLS, dp(10));
+        }
+        return true;
+    }
+
+    private void browseOk() {
+        if (col == 1) { ui.removeCallbacks(bCatSwitch); bCatSwitch.run(); if (!bItems.isEmpty()) { col = 2; redrawBrowse(); } return; }
+        if (bSel < 0 || bSel >= bItems.size()) return;
+        Object o = bItems.get(bSel);
+        if (o instanceof Vod) { Vod v = (Vod) o; openDetail("vod", v.id, v.name, v.icon, v.ext); }
+        else { Ser x = (Ser) o; openDetail("series", x.id, x.name, x.cover, null); }
+    }
+
+    private void browseFav() {
+        if (bSel < 0 || bSel >= bItems.size()) return;
+        Object o = bItems.get(bSel);
+        favKind(o instanceof Vod ? "vod" : "series", o instanceof Vod ? ((Vod) o).id : ((Ser) o).id);
+        if (bCat.equals("__fav")) showBCat("__fav"); else bGrid.getAdapter().notifyItemChanged(bSel);
+    }
+
+    private void redrawBrowse() { bCatList.getAdapter().notifyDataSetChanged(); bGrid.getAdapter().notifyDataSetChanged(); }
+
+    class BCatAdapter extends RecyclerView.Adapter<CatHolder> {
+        @NonNull @Override public CatHolder onCreateViewHolder(@NonNull ViewGroup parent, int type) { return catAdapter.onCreateViewHolder(parent, type); }
+        @Override public void onBindViewHolder(@NonNull CatHolder h, int pos) {
+            MCat c = bCats.get(pos);
+            boolean hl = col == 1 && pos == bCatSel, here = c.id.equals(bCat);
+            h.name.setText(c.name);
+            h.count.setText(String.valueOf(c.count));
+            h.row.setBackground(hl ? ring(dp(10)) : here ? picked() : new ColorDrawable(Color.TRANSPARENT));
+            h.name.setTextColor(TEXT); h.count.setTextColor(MUTED); h.count.setBackground(null);
+            h.row.setOnClickListener(v -> { int p = h.getBindingAdapterPosition(); if (p < 0) return; bCatSel = p; col = 1; browseOk(); });
+        }
+        @Override public int getItemCount() { return bCats.size(); }
+    }
+
+    class GridAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
+        @NonNull @Override public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int type) {
+            android.app.Activity a = getActivity();
+            LinearLayout c = new LinearLayout(a);
+            c.setOrientation(LinearLayout.VERTICAL);
+            c.setPadding(dp(6), dp(6), dp(6), dp(10));
+            FrameLayout art = new FrameLayout(a);
+            art.setClipToOutline(true);
+            ImageView img = new ImageView(a);
+            img.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            art.addView(img, new FrameLayout.LayoutParams(-1, -1));
+            TextView star = text(16, ACCENT, true);
+            FrameLayout.LayoutParams sl = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END); sl.setMargins(0, dp(4), dp(8), 0);
+            art.addView(star, sl);
+            int w = (parent.getWidth() > 0 ? parent.getWidth() : dp(900)) / GRID_COLS - dp(12);
+            c.addView(art, new LinearLayout.LayoutParams(-1, Math.round(w * 1.5f)));
+            TextView name = text(13, TEXT, true); name.setPadding(dp(2), dp(6), 0, 0);
+            c.addView(name);
+            LinearLayout bar = bar(a);
+            c.addView(bar, new LinearLayout.LayoutParams(-1, dp(3)));
+            c.setLayoutParams(new RecyclerView.LayoutParams(-1, -2));
+            return new RecyclerView.ViewHolder(c) { };
+        }
+        @Override public void onBindViewHolder(@NonNull RecyclerView.ViewHolder h, int pos) {
+            Object o = bItems.get(pos);
+            LinearLayout c = (LinearLayout) h.itemView;
+            FrameLayout art = (FrameLayout) c.getChildAt(0);
+            ImageView img = (ImageView) art.getChildAt(0);
+            TextView star = (TextView) art.getChildAt(1);
+            TextView name = (TextView) c.getChildAt(1);
+            LinearLayout bar = (LinearLayout) c.getChildAt(2);
+            boolean hl = col == 2 && pos == bSel;
+            boolean vod = o instanceof Vod;
+            String id = vod ? ((Vod) o).id : ((Ser) o).id, url = vod ? ((Vod) o).icon : ((Ser) o).cover;
+            name.setText(vod ? ((Vod) o).name : ((Ser) o).name);
+            name.setTextColor(hl && FOCUS != 0xFFFFFFFF ? FOCUS : TEXT);
+            art.setBackground(round(blend(0xFF000000, BG, 0.45f), dp(10)));
+            if (hl) { GradientDrawable fg = new GradientDrawable(); fg.setCornerRadius(dp(10)); fg.setStroke(dp(4), FOCUS); fg.setColor(Color.TRANSPARENT); art.setForeground(fg); } else art.setForeground(null);
+            star.setText((vod ? favVod : favSer).contains(id) ? "★" : "");
+            if (url != null && url.startsWith("http")) Glide.with(img).load(url).centerCrop().into(img); else { Glide.with(img).clear(img); img.setImageDrawable(null); }
+            long[] r = vod ? resumeMap.get("vod:" + id) : null;
+            if (r != null && r[1] > 0) { bar.setVisibility(View.VISIBLE); setBar(bar, (int) (100 * r[0] / r[1]), ACCENT); } else bar.setVisibility(View.INVISIBLE);
+            h.itemView.setOnClickListener(v -> { bSel = h.getBindingAdapterPosition(); col = 2; browseOk(); });
+        }
+        @Override public int getItemCount() { return bItems.size(); }
+    }
+
+    // ======================= film / series page =======================
+    private FrameLayout detailArea;
+    private ImageView dBack, dPoster;
+    private TextView dTitle, dMeta, dPlot, dEpHead;
+    private LinearLayout dBtns, dSeasons;
+    private RecyclerView dEps;
+    private String dKind, dId, dName, dImg, dExt, dPrev = "home";
+    private int dRow = 0, dBtn = 0, dSeason = 0, dEp = 0;
+    private final ArrayList<String> dSeasonKeys = new ArrayList<>();
+    private JSONObject dEpisodes = null;
+    private final ArrayList<JSONObject> dEpList = new ArrayList<>();
+    private android.widget.HorizontalScrollView dSeasonScroll;
+
+    private void buildDetail(android.app.Activity a, LinearLayout row) {
+        detailArea = new FrameLayout(a);
+        detailArea.setVisibility(View.GONE);
+        row.addView(detailArea, new LinearLayout.LayoutParams(0, -1, 1));
+        dBack = new ImageView(a);
+        dBack.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        dBack.setAlpha(0.45f);
+        detailArea.addView(dBack, new FrameLayout.LayoutParams(-1, -1));
+        View shade = new View(a);
+        shade.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[]{0xF0000000 | (BG & 0xFFFFFF), 0xA0000000 | (BG & 0xFFFFFF), 0x40000000 | (BG & 0xFFFFFF)}));
+        detailArea.addView(shade, new FrameLayout.LayoutParams(-1, -1));
+        LinearLayout body = new LinearLayout(a);
+        body.setOrientation(LinearLayout.HORIZONTAL);
+        body.setPadding(dp(32), dp(28), dp(32), dp(16));
+        detailArea.addView(body, new FrameLayout.LayoutParams(-1, -1));
+        dPoster = new ImageView(a);
+        dPoster.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        dPoster.setBackground(round(blend(0xFF000000, BG, 0.45f), dp(14)));
+        dPoster.setClipToOutline(true);
+        body.addView(dPoster, new LinearLayout.LayoutParams(dp(200), dp(300)));
+        LinearLayout info = new LinearLayout(a);
+        info.setOrientation(LinearLayout.VERTICAL);
+        info.setPadding(dp(28), 0, 0, 0);
+        body.addView(info, new LinearLayout.LayoutParams(0, -1, 1));
+        dTitle = text(30, 0xFFFFFFFF, true); dTitle.setSingleLine(false); dTitle.setMaxLines(2);
+        info.addView(dTitle);
+        dMeta = text(14, ACCENT2, true); dMeta.setPadding(0, dp(6), 0, dp(8));
+        info.addView(dMeta);
+        dPlot = text(14, 0xFFE6EBF2, false); dPlot.setSingleLine(false); dPlot.setMaxLines(5);
+        info.addView(dPlot);
+        dBtns = new LinearLayout(a);
+        dBtns.setOrientation(LinearLayout.HORIZONTAL);
+        dBtns.setPadding(0, dp(16), 0, dp(6));
+        info.addView(dBtns);
+        dSeasonScroll = new android.widget.HorizontalScrollView(a);
+        dSeasonScroll.setHorizontalScrollBarEnabled(false);
+        dSeasonScroll.setFocusable(false);
+        dSeasons = new LinearLayout(a);
+        dSeasons.setOrientation(LinearLayout.HORIZONTAL);
+        dSeasonScroll.addView(dSeasons);
+        info.addView(dSeasonScroll);
+        dEpHead = text(13, MUTED, true); dEpHead.setPadding(dp(2), dp(10), 0, dp(4));
+        info.addView(dEpHead);
+        dEps = new RecyclerView(a);
+        dEps.setLayoutManager(new LinearLayoutManager(a));
+        dEps.setItemAnimator(null);
+        dEps.setAdapter(new EpAdapter());
+        info.addView(dEps, new LinearLayout.LayoutParams(-1, 0, 1));
+    }
+
+    private void openDetail(String kind, String id, String name, String img, String ext) {
+        if (!screen.equals("detail")) dPrev = screen;
+        hideAreas();
+        screen = "detail"; onHome = false;
+        dKind = kind; dId = id; dName = name; dImg = img; dExt = ext;
+        dRow = 0; dBtn = 0; dSeason = 0; dEp = 0;
+        dEpisodes = null; dEpList.clear(); dSeasonKeys.clear();
+        detailArea.setVisibility(View.VISIBLE);
+        col = 2; redrawRail();
+        dTitle.setText(name);
+        dMeta.setText(kind.equals("vod") ? "FILM" : "SERIES");
+        dPlot.setText("");
+        dEpHead.setVisibility(View.GONE);
+        dSeasonScroll.setVisibility(View.GONE);
+        dEps.setVisibility(kind.equals("series") ? View.VISIBLE : View.GONE);
+        dEps.getAdapter().notifyDataSetChanged();
+        if (img != null && img.startsWith("http")) { Glide.with(dPoster).load(img).centerCrop().into(dPoster); Glide.with(dBack).load(img).centerCrop().into(dBack); }
+        else { dPoster.setImageDrawable(null); dBack.setImageDrawable(null); }
+        buildDetailButtons();
+        final String want = id;
+        io.execute(() -> {
+            try {
+                JSONObject d = new JSONObject(getText(apiUrl(kind.equals("vod") ? "get_vod_info" : "get_series_info") + (kind.equals("vod") ? "&vod_id=" : "&series_id=") + id));
+                ui.post(() -> { if (screen.equals("detail") && want.equals(dId)) fillDetail(d); });
+            } catch (Exception e) { ui.post(() -> { if (want.equals(dId)) dPlot.setText("Couldn't load the details right now."); }); }
+        });
+    }
+
+    private void fillDetail(JSONObject d) {
+        JSONObject info = d.optJSONObject("info");
+        if (info == null) info = new JSONObject();
+        String plot = info.optString("plot", info.optString("description", ""));
+        dPlot.setText(plot);
+        ArrayList<String> meta = new ArrayList<>();
+        String year = info.optString("releasedate", info.optString("releaseDate", info.optString("year", "")));
+        if (year.length() >= 4) meta.add(year.substring(0, 4));
+        String genre = info.optString("genre", ""); if (!genre.isEmpty()) meta.add(genre);
+        String rating = info.optString("rating", ""); if (!rating.isEmpty() && !rating.equals("0")) meta.add("★ " + rating);
+        String dur = info.optString("duration", ""); if (!dur.isEmpty()) meta.add(dur);
+        dMeta.setText(TextUtils.join("   ·   ", meta).toUpperCase());
+        Object bd = info.opt("backdrop_path");
+        String bdu = bd instanceof JSONArray ? ((JSONArray) bd).optString(0, "") : bd instanceof String ? (String) bd : "";
+        if (bdu.startsWith("http")) Glide.with(dBack).load(bdu).centerCrop().into(dBack);
+        String cover = info.optString(dKind.equals("vod") ? "movie_image" : "cover", "");
+        if (cover.startsWith("http") && (dImg == null || !dImg.startsWith("http"))) Glide.with(dPoster).load(cover).centerCrop().into(dPoster);
+        if (dKind.equals("vod")) {
+            JSONObject md = d.optJSONObject("movie_data");
+            if (md != null && md.optString("container_extension").length() > 0) dExt = md.optString("container_extension");
+        } else {
+            dEpisodes = d.optJSONObject("episodes");
+            dSeasonKeys.clear();
+            if (dEpisodes != null) { java.util.Iterator<String> it = dEpisodes.keys(); while (it.hasNext()) dSeasonKeys.add(it.next()); }
+            java.util.Collections.sort(dSeasonKeys, (x, y) -> { try { return Integer.parseInt(x) - Integer.parseInt(y); } catch (Exception e) { return x.compareTo(y); } });
+            // start on the season you were watching
+            dSeason = 0;
+            for (int si = 0; si < dSeasonKeys.size(); si++) { JSONArray l = dEpisodes.optJSONArray(dSeasonKeys.get(si)); if (l != null) for (int i = 0; i < l.length(); i++) if (resumeMap.containsKey("ep:" + l.optJSONObject(i).optString("id"))) dSeason = si; }
+            buildSeasons();
+            showSeason(dSeason);
+        }
+        buildDetailButtons();
+    }
+
+    private void buildSeasons() {
+        dSeasons.removeAllViews();
+        dSeasonScroll.setVisibility(dSeasonKeys.size() > 0 ? View.VISIBLE : View.GONE);
+        for (int i = 0; i < dSeasonKeys.size(); i++) {
+            TextView t = text(14, TEXT, true);
+            t.setText("Season " + dSeasonKeys.get(i));
+            t.setPadding(dp(14), dp(7), dp(14), dp(7));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2); lp.rightMargin = dp(8);
+            final int si = i;
+            t.setOnClickListener(v -> { dRow = 1; dSeason = si; showSeason(si); redrawDetail(); });
+            dSeasons.addView(t, lp);
+        }
+    }
+
+    private void showSeason(int si) {
+        dSeason = si;
+        dEpList.clear();
+        if (dEpisodes != null && si < dSeasonKeys.size()) {
+            JSONArray l = dEpisodes.optJSONArray(dSeasonKeys.get(si));
+            if (l != null) for (int i = 0; i < l.length(); i++) dEpList.add(l.optJSONObject(i));
+        }
+        dEp = 0;
+        for (int i = 0; i < dEpList.size(); i++) if (resumeMap.containsKey("ep:" + dEpList.get(i).optString("id"))) dEp = i;   // last one you watched
+        dEpHead.setVisibility(View.VISIBLE);
+        dEpHead.setText(dEpList.size() + " EPISODES");
+        dEps.getAdapter().notifyDataSetChanged();
+        dEps.scrollToPosition(dEp);
+        redrawDetail();
+    }
+
+    private void buildDetailButtons() {
+        dBtns.removeAllViews();
+        ArrayList<String> b = new ArrayList<>();
+        if (dKind.equals("vod")) {
+            long[] r = resumeMap.get("vod:" + dId);
+            boolean can = r != null && r[0] > 30 && (r[1] == 0 || r[0] < r[1] * 0.95);
+            b.add(can ? "▶  Resume " + fmt(r[0]) : "▶  Play");
+            if (can) b.add("↺  From the start");
+        } else if (!dEpList.isEmpty()) {
+            JSONObject e = dEpList.get(Math.min(dEp, dEpList.size() - 1));
+            b.add("▶  Play S" + dSeasonKeys.get(dSeason) + " E" + e.optString("episode_num", String.valueOf(dEp + 1)));
+        }
+        LinkedHashSet<String> set = dKind.equals("vod") ? favVod : favSer;
+        b.add(set.contains(dId) ? "★  Favourite" : "☆  Add to favourites");
+        for (String s : b) {
+            TextView t = text(15, 0xFFFFFFFF, true);
+            t.setText(s);
+            t.setPadding(dp(20), dp(10), dp(20), dp(10));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2); lp.rightMargin = dp(12);
+            final String label = s;
+            t.setOnClickListener(v -> detailAction(label));
+            dBtns.addView(t, lp);
+        }
+        dBtn = Math.min(dBtn, dBtns.getChildCount() - 1);
+        redrawDetail();
+    }
+
+    private static String fmt(long s) { long h = s / 3600, m = (s % 3600) / 60, ss = s % 60; return h > 0 ? h + ":" + (m < 10 ? "0" : "") + m + ":" + (ss < 10 ? "0" : "") + ss : m + ":" + (ss < 10 ? "0" : "") + ss; }
+
+    private void redrawDetail() {
+        if (detailArea == null) return;
+        for (int i = 0; i < dBtns.getChildCount(); i++) {
+            TextView t = (TextView) dBtns.getChildAt(i);
+            boolean first = i == 0, hl = col != 0 && dRow == 0 && i == dBtn;
+            GradientDrawable g = round(first ? 0xFFFFFFFF : blend(0xFFFFFFFF, BG, 0.22f), dp(24));
+            if (hl) g.setStroke(dp(3), FOCUS == 0xFFFFFFFF ? ACCENT : FOCUS);
+            t.setBackground(g);
+            t.setTextColor(first ? 0xFF111A2B : 0xFFFFFFFF);
+        }
+        for (int i = 0; i < dSeasons.getChildCount(); i++) {
+            TextView t = (TextView) dSeasons.getChildAt(i);
+            boolean hl = col != 0 && dRow == 1 && i == dSeason, here = i == dSeason;
+            GradientDrawable g = round(here ? blend(ACCENT, BG, 0.30f) : blend(0xFFFFFFFF, BG, 0.10f), dp(18));
+            if (hl) g.setStroke(dp(3), FOCUS);
+            t.setBackground(g);
+        }
+        if (dRow == 1 && dSeason < dSeasons.getChildCount()) { View v = dSeasons.getChildAt(dSeason); dSeasonScroll.smoothScrollTo(Math.max(0, v.getLeft() - dp(40)), 0); }
+        dEps.getAdapter().notifyDataSetChanged();
+    }
+
+    private boolean detailKey(int k) {
+        boolean series = dKind.equals("series");
+        int maxRow = series ? (dEpList.isEmpty() ? (dSeasonKeys.isEmpty() ? 0 : 1) : 2) : 0;
+        switch (k) {
+            case KeyEvent.KEYCODE_DPAD_UP:
+                if (dRow == 2 && dEp > 0) { dEp--; dEps.getAdapter().notifyDataSetChanged(); keepVisible(dEps, dEp); buildDetailButtons(); return true; }
+                if (dRow > 0) { dRow = dRow == 2 && dSeasonKeys.isEmpty() ? 0 : dRow - 1; redrawDetail(); }
+                return true;
+            case KeyEvent.KEYCODE_DPAD_DOWN:
+                if (dRow == 2) { if (dEp < dEpList.size() - 1) { dEp++; dEps.getAdapter().notifyDataSetChanged(); keepVisible(dEps, dEp); buildDetailButtons(); } return true; }
+                if (dRow < maxRow) { dRow++; if (dRow == 1 && dSeasonKeys.isEmpty()) dRow = 2; redrawDetail(); if (dRow == 2) keepVisible(dEps, dEp); }
+                return true;
+            case KeyEvent.KEYCODE_DPAD_LEFT:
+                if (dRow == 0 && dBtn > 0) { dBtn--; redrawDetail(); return true; }
+                if (dRow == 1 && dSeason > 0) { showSeason(dSeason - 1); buildDetailButtons(); return true; }
+                col = 0; railSel = railFor(dPrev); redrawRail(); redrawDetail(); return true;
+            case KeyEvent.KEYCODE_DPAD_RIGHT:
+                if (dRow == 0 && dBtn < dBtns.getChildCount() - 1) { dBtn++; redrawDetail(); }
+                else if (dRow == 1 && dSeason < dSeasonKeys.size() - 1) { showSeason(dSeason + 1); buildDetailButtons(); }
+                return true;
+        }
+        return false;
+    }
+
+    private void detailOk() {
+        if (dRow == 0) { if (dBtn < dBtns.getChildCount()) detailAction(((TextView) dBtns.getChildAt(dBtn)).getText().toString()); return; }
+        if (dRow == 1) { dRow = 2; redrawDetail(); return; }
+        playEpisode(dEp);
+    }
+
+    private void detailAction(String label) {
+        if (label.contains("avourite")) { favKind(dKind, dId); buildDetailButtons(); return; }
+        if (dKind.equals("vod")) {
+            long start = 0;
+            long[] r = resumeMap.get("vod:" + dId);
+            if (label.contains("Resume") && r != null) start = r[0];
+            playFilmAt(dId, dName, dExt, start);
+        } else playEpisode(dEp);
+    }
+
+    private void playFilm(String id, String name, String ext) {
+        long[] r = resumeMap.get("vod:" + id);
+        long start = r != null && r[0] > 30 && (r[1] == 0 || r[0] < r[1] * 0.95) ? r[0] : 0;
+        playFilmAt(id, name, ext, start);
+    }
+
+    private void playFilmAt(String id, String name, String ext, long startSec) {
+        NativePlayerPlugin p = player();
+        if (p == null) return;
+        JSONArray items = new JSONArray();
+        try { items.put(new JSONObject().put("url", movieUrl(id, ext)).put("title", name).put("id", id)); } catch (Exception ignored) { }
+        playKeys.clear(); playKeys.add("vod:" + id);
+        p.host = this;
+        p.hostOpenVod(items, 0, startSec * 1000);
+    }
+
+    private void playEpisode(int i) {
+        if (i < 0 || i >= dEpList.size()) return;
+        NativePlayerPlugin p = player();
+        if (p == null) return;
+        JSONArray items = new JSONArray();
+        playKeys.clear();
+        String season = dSeasonKeys.isEmpty() ? "1" : dSeasonKeys.get(dSeason);
+        for (JSONObject e : dEpList) {
+            String eid = e.optString("id");
+            try { items.put(new JSONObject().put("url", episodeUrl(eid, e.optString("container_extension"))).put("title", dName).put("sub", "S" + season + " E" + e.optString("episode_num") + " · " + e.optString("title")).put("id", eid)); } catch (Exception ignored) { }
+            playKeys.add("ep:" + eid);
+        }
+        long[] r = resumeMap.get(playKeys.get(i));
+        long start = r != null && r[0] > 30 && (r[1] == 0 || r[0] < r[1] * 0.95) ? r[0] : 0;
+        p.host = this;
+        p.hostOpenVod(items, i, start * 1000);
+    }
+
+    private void refreshDetail() {
+        if (!screen.equals("detail")) return;
+        if (dKind.equals("series")) {   // jump to the episode you were on
+            NativePlayerPlugin p = player();
+            for (int i = 0; i < dEpList.size(); i++) if (resumeMap.containsKey("ep:" + dEpList.get(i).optString("id"))) dEp = i;
+        }
+        buildDetailButtons();
+        dEps.getAdapter().notifyDataSetChanged();
+    }
+
+    private void closeDetail() {
+        String back = dPrev;
+        if (back.equals("movies")) { hideAreas(); screen = "movies"; browseArea.setVisibility(View.VISIBLE); col = 2; redrawRail(); redrawBrowse(); }
+        else if (back.equals("series")) { hideAreas(); screen = "series"; browseArea.setVisibility(View.VISIBLE); col = 2; redrawRail(); redrawBrowse(); }
+        else if (back.equals("favs")) showFavs();
+        else if (back.equals("search") && lastSearch != null) runSearch(lastSearch);
+        else showHome();
+    }
+
+    class EpAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
+        @NonNull @Override public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int type) {
+            android.app.Activity a = getActivity();
+            LinearLayout row = new LinearLayout(a);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(10), dp(8), dp(12), dp(8));
+            ImageView img = new ImageView(a);
+            img.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            img.setBackground(round(blend(0xFF000000, BG, 0.45f), dp(8)));
+            img.setClipToOutline(true);
+            row.addView(img, new LinearLayout.LayoutParams(dp(128), dp(72)));
+            LinearLayout mid = new LinearLayout(a);
+            mid.setOrientation(LinearLayout.VERTICAL);
+            mid.setPadding(dp(14), 0, 0, 0);
+            TextView t = text(15, TEXT, true); mid.addView(t);
+            TextView sub = text(13, MUTED, false); sub.setPadding(0, dp(2), 0, dp(4)); mid.addView(sub);
+            LinearLayout bar = bar(a);
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, dp(3)); blp.rightMargin = dp(80);
+            mid.addView(bar, blp);
+            row.addView(mid, new LinearLayout.LayoutParams(0, -2, 1));
+            RecyclerView.LayoutParams lp = new RecyclerView.LayoutParams(-1, -2); lp.bottomMargin = dp(4);
+            row.setLayoutParams(lp);
+            return new RecyclerView.ViewHolder(row) { };
+        }
+        @Override public void onBindViewHolder(@NonNull RecyclerView.ViewHolder h, int pos) {
+            JSONObject e = dEpList.get(pos);
+            LinearLayout row = (LinearLayout) h.itemView;
+            ImageView img = (ImageView) row.getChildAt(0);
+            LinearLayout mid = (LinearLayout) row.getChildAt(1);
+            TextView t = (TextView) mid.getChildAt(0), sub = (TextView) mid.getChildAt(1);
+            LinearLayout bar = (LinearLayout) mid.getChildAt(2);
+            boolean hl = col != 0 && dRow == 2 && pos == dEp;
+            row.setBackground(hl ? ring(dp(10)) : round(blend(0xFFFFFFFF, BG, 0.06f), dp(10)));
+            String title = e.optString("title", "");
+            t.setText(e.optString("episode_num", String.valueOf(pos + 1)) + ".  " + title);
+            JSONObject ei = e.optJSONObject("info");
+            String dur = ei != null ? ei.optString("duration", "") : "";
+            String plot = ei != null ? ei.optString("plot", "") : "";
+            sub.setText(dur.isEmpty() ? plot : dur + (plot.isEmpty() ? "" : "   ·   " + plot));
+            String im = ei != null ? ei.optString("movie_image", "") : "";
+            if (im.startsWith("http")) Glide.with(img).load(im).centerCrop().into(img); else if (dImg != null && dImg.startsWith("http")) Glide.with(img).load(dImg).centerCrop().into(img); else img.setImageDrawable(null);
+            long[] r = resumeMap.get("ep:" + e.optString("id"));
+            if (r != null && r[1] > 0) { bar.setVisibility(View.VISIBLE); setBar(bar, (int) (100 * r[0] / r[1]), ACCENT); } else bar.setVisibility(View.INVISIBLE);
+            h.itemView.setOnClickListener(v -> { dRow = 2; dEp = h.getBindingAdapterPosition(); playEpisode(dEp); });
+        }
+        @Override public int getItemCount() { return dEpList.size(); }
+    }
+
+    // ======================= Favourites and Search (rows like Home) =======================
+    private String lastSearch = null;
+
+    private void showRows(String sc, String title, ArrayList<String> titles, ArrayList<ArrayList<Tile>> data) {
+        hideAreas();
+        screen = sc; onHome = true; homeIsHome = false; homeFilled = false;
+        for (View v : rowBlocks) homeCol.removeView(v);
+        rowBlocks.clear(); rowViews.clear(); rows.clear(); rowTitles.clear();
+        heroes.clear(); drawHero();
+        rowsTitle.setText(title);
+        rowsTitle.setVisibility(View.VISIBLE);
+        for (int i = 0; i < titles.size(); i++) if (!data.get(i).isEmpty()) addRow(titles.get(i), data.get(i));
+        homeArea.setVisibility(View.VISIBLE);
+        homeArea.scrollTo(0, 0);
+        col = 2; hRow = rows.isEmpty() ? 0 : 1; hItem = 0;
+        redrawRail(); redrawHome();
+        if (rows.isEmpty()) { rowsTitle.setText(title + "\n\n" + (sc.equals("favs") ? "Nothing yet. Hold OK on a channel, film or series to add it." : "Nothing found.")); }
+    }
+
+    private void showFavs() {
+        withMedia(() -> {
+            ArrayList<Tile> c = new ArrayList<>(), v = new ArrayList<>(), se = new ArrayList<>();
+            for (String id : fav) { Ch x = byId.get(id); if (x != null) { Tile t = new Tile(); t.kind = 0; t.ch = x; c.add(t); } }
+            for (Vod x : vodAll) if (favVod.contains(x.id)) { Tile t = new Tile(); t.kind = 1; t.vod = x; v.add(t); }
+            for (Ser x : serAll) if (favSer.contains(x.id)) { Tile t = new Tile(); t.kind = 2; t.ser = x; se.add(t); }
+            ArrayList<String> titles = new ArrayList<>(java.util.Arrays.asList("Channels", "Movies", "Series"));
+            ArrayList<ArrayList<Tile>> data = new ArrayList<>(); data.add(c); data.add(v); data.add(se);
+            showRows("favs", "Favourites", titles, data);
+        });
+    }
+
+    private void askSearch() {
+        android.widget.EditText in = new android.widget.EditText(getActivity());
+        in.setSingleLine(true);
+        in.setHint("Channel, film or series");
+        if (lastSearch != null) in.setText(lastSearch);
+        in.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        FrameLayout wrap = new FrameLayout(getActivity());
+        wrap.setPadding(dp(20), dp(8), dp(20), 0);
+        wrap.addView(in);
+        AlertDialog dlg = new AlertDialog.Builder(getActivity()).setTitle("Search").setView(wrap)
+                .setPositiveButton("Search", (d, w) -> { String q = in.getText().toString().trim(); if (!q.isEmpty()) runSearch(q); })
+                .setNegativeButton("Cancel", null).create();
+        in.setOnEditorActionListener((v, a, ev) -> { String q = in.getText().toString().trim(); if (!q.isEmpty()) { dlg.dismiss(); runSearch(q); } return true; });
+        dlg.show();
+        in.requestFocus();
+        dlg.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+    }
+
+    private void runSearch(String q) {
+        lastSearch = q;
+        final String lq = q.toLowerCase();
+        withMedia(() -> {
+            ArrayList<Tile> c = new ArrayList<>(), v = new ArrayList<>(), se = new ArrayList<>();
+            for (Ch x : all) if (x.name.toLowerCase().contains(lq)) { Tile t = new Tile(); t.kind = 0; t.ch = x; c.add(t); if (c.size() >= 60) break; }
+            for (Vod x : vodAll) if (x.name.toLowerCase().contains(lq)) { Tile t = new Tile(); t.kind = 1; t.vod = x; v.add(t); if (v.size() >= 60) break; }
+            for (Ser x : serAll) if (x.name.toLowerCase().contains(lq)) { Tile t = new Tile(); t.kind = 2; t.ser = x; se.add(t); if (se.size() >= 60) break; }
+            ArrayList<String> titles = new ArrayList<>(java.util.Arrays.asList("Channels", "Movies", "Series"));
+            ArrayList<ArrayList<Tile>> data = new ArrayList<>(); data.add(c); data.add(v); data.add(se);
+            showRows("search", "Results for \u201c" + q + "\u201d", titles, data);
+        });
+    }
+
+    // ======================= TV Guide: channels + schedule with catch-up =======================
+    static class Prog { String title, desc, start; long a, b; boolean archive; }
+    private LinearLayout guidePane;
+    private View rightPane;
+    private RecyclerView gList;
+    private TextView gName, gHint;
+    private final ArrayList<Prog> gProgs = new ArrayList<>();
+    private int gSel = 0;
+    private Ch gFor = null;
+    private final Runnable gLoad = () -> { if (gFor != null) loadSchedule(gFor); };
+
+    private void buildGuidePane(android.app.Activity a) {
+        guidePane = panel(a);
+        GradientDrawable rp = round(blend(0xFFFFFFFF, BG, 0.04f), dp(16));
+        rp.setStroke(dp(1), blend(LINE, BG, 0.7f));
+        guidePane.setBackground(rp);
+        guidePane.setPadding(dp(14), dp(14), dp(14), dp(10));
+        gName = text(20, TEXT, true);
+        guidePane.addView(gName);
+        gHint = text(12, MUTED, false); gHint.setSingleLine(false); gHint.setPadding(0, dp(2), 0, dp(10));
+        guidePane.addView(gHint);
+        gList = new RecyclerView(a);
+        gList.setLayoutManager(new LinearLayoutManager(a));
+        gList.setItemAnimator(null);
+        gList.setAdapter(new ProgAdapter());
+        guidePane.addView(gList, new LinearLayout.LayoutParams(-1, 0, 1));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(430), -1);
+        lp.setMargins(dp(10), dp(16), dp(16), dp(16));
+        guidePane.setVisibility(View.GONE);
+        liveArea.addView(guidePane, lp);
+    }
+
+    private void showGuide() {
+        if (!screen.equals("live")) hideAreas();
+        NativePlayerPlugin p = player();
+        if (p != null && p.hostIsOpen() && !p.hostIsFull()) p.hostClose();
+        screen = "guide"; onHome = false;
+        liveArea.setVisibility(View.VISIBLE);
+        rightPane.setVisibility(View.GONE);
+        guidePane.setVisibility(View.VISIBLE);
+        redrawRail();
+        focusChannels();
+        if (!curList.isEmpty()) loadSchedule(curList.get(Math.min(chSel, curList.size() - 1)));
+    }
+
+    private void loadScheduleSoon(Ch c) {
+        gFor = c;
+        gName.setText(c.name);
+        gProgs.clear(); gList.getAdapter().notifyDataSetChanged();
+        gHint.setText("Loading…");
+        ui.removeCallbacks(gLoad);
+        ui.postDelayed(gLoad, 350);
+    }
+
+    private void loadSchedule(Ch c) {
+        gFor = c;
+        gName.setText(c.name);
+        final String id = c.id;
+        io.execute(() -> {
+            ArrayList<Prog> out = new ArrayList<>();
+            try {
+                JSONArray l = new JSONObject(getText(apiUrl("get_simple_data_table") + "&stream_id=" + id)).optJSONArray("epg_listings");
+                long t = System.currentTimeMillis() / 1000;
+                if (l != null) for (int i = 0; i < l.length(); i++) {
+                    JSONObject p = l.getJSONObject(i);
+                    Prog g = new Prog();
+                    g.a = p.optLong("start_timestamp", 0); g.b = p.optLong("stop_timestamp", 0);
+                    if (g.b <= 0) continue;
+                    g.archive = p.optInt("has_archive", 0) == 1 && g.b <= t;
+                    if (g.b <= t && !g.archive) continue;          // past without catch-up: skip
+                    if (g.a > t + 24 * 3600) continue;             // a day ahead is enough
+                    g.title = b64(p.optString("title")); g.desc = b64(p.optString("description")); g.start = p.optString("start", "");
+                    out.add(g);
+                }
+                java.util.Collections.sort(out, (x, y) -> Long.compare(x.a, y.a));
+            } catch (Exception ignored) { }
+            ui.post(() -> {
+                if (gFor == null || !gFor.id.equals(id)) return;
+                gProgs.clear(); gProgs.addAll(out);
+                long t = System.currentTimeMillis() / 1000;
+                gSel = 0;
+                for (int i = 0; i < gProgs.size(); i++) if (gProgs.get(i).a <= t && gProgs.get(i).b > t) gSel = i;
+                boolean anyArchive = false; for (Prog p : gProgs) if (p.archive) anyArchive = true;
+                gHint.setText(gProgs.isEmpty() ? "No guide information for this channel" : anyArchive ? "Right to pick a programme · past ones marked ⟲ can be watched again" : "Right to pick a programme");
+                gList.getAdapter().notifyDataSetChanged();
+                ((LinearLayoutManager) gList.getLayoutManager()).scrollToPositionWithOffset(gSel, dp(60));
+            });
+        });
+    }
+
+    private boolean guideKey(int k) {
+        if (col == 2 && k == KeyEvent.KEYCODE_DPAD_RIGHT) { if (!gProgs.isEmpty()) { col = 3; redrawSelection(); gList.getAdapter().notifyDataSetChanged(); } return true; }
+        switch (k) {
+            case KeyEvent.KEYCODE_DPAD_UP: case KeyEvent.KEYCODE_DPAD_DOWN: {
+                int old = gSel;
+                gSel = Math.max(0, Math.min(gProgs.size() - 1, gSel + (k == KeyEvent.KEYCODE_DPAD_DOWN ? 1 : -1)));
+                if (old != gSel) { gList.getAdapter().notifyItemChanged(old); gList.getAdapter().notifyItemChanged(gSel); keepVisible(gList, gSel); }
+                return true;
+            }
+            case KeyEvent.KEYCODE_DPAD_LEFT: col = 2; redrawSelection(); gList.getAdapter().notifyDataSetChanged(); return true;
+            case KeyEvent.KEYCODE_DPAD_RIGHT: return true;
+        }
+        return false;
+    }
+
+    private void guideOk() {
+        if (col == 1) { ui.removeCallbacks(catSwitch); if (catSel < catRows.size()) showCat(catRows.get(catSel).id, false); setCol(2); if (!curList.isEmpty()) loadScheduleSoon(curList.get(chSel)); return; }
+        if (col == 2) { playLiveFull(chSel); return; }
+        if (gSel < 0 || gSel >= gProgs.size() || gFor == null) return;
+        Prog g = gProgs.get(gSel);
+        long t = System.currentTimeMillis() / 1000;
+        if (g.a <= t && g.b > t) { playLiveFull(chSel); return; }
+        if (g.a > t) { toast("Starts at " + hm(g.a)); return; }
+        if (!g.archive) return;
+        // catch-up: the provider's own clock from "start" (YYYY-MM-DD HH:MM:SS)
+        String st = g.start != null && g.start.length() >= 16 ? g.start.substring(0, 10) + ":" + g.start.substring(11, 13) + "-" + g.start.substring(14, 16) : new java.text.SimpleDateFormat("yyyy-MM-dd:HH-mm", java.util.Locale.US).format(new java.util.Date(g.a * 1000));
+        long dur = Math.max(1, (g.b - g.a + 59) / 60);
+        String url;
+        try { url = server + "/timeshift/" + URLEncoder.encode(user, "UTF-8") + "/" + URLEncoder.encode(pass, "UTF-8") + "/" + dur + "/" + st + "/" + gFor.id + ".m3u8"; } catch (Exception e) { return; }
+        NativePlayerPlugin p = player();
+        if (p == null) return;
+        JSONArray items = new JSONArray();
+        try { items.put(new JSONObject().put("url", url).put("title", gFor.name).put("sub", "Catch-up · " + g.title).put("id", gFor.id)); } catch (Exception ignored) { }
+        playKeys.clear();
+        p.host = this;
+        p.hostOpenVod(items, 0, 0);
+    }
+
+    private void playLiveFull(int pos) {
+        if (pos < 0 || pos >= curList.size()) return;
+        play(pos);
+        NativePlayerPlugin p = player();
+        if (p != null) p.hostSetFull(true);
+    }
+
+    class ProgAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
+        @NonNull @Override public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int type) {
+            android.app.Activity a = getActivity();
+            LinearLayout row = new LinearLayout(a);
+            row.setOrientation(LinearLayout.VERTICAL);
+            row.setPadding(dp(12), dp(8), dp(12), dp(8));
+            TextView tm = text(12, MUTED, true); row.addView(tm);
+            TextView t = text(15, TEXT, true); t.setPadding(0, dp(2), 0, 0); row.addView(t);
+            TextView d = text(12, MUTED, false); d.setSingleLine(false); d.setMaxLines(2); row.addView(d);
+            RecyclerView.LayoutParams lp = new RecyclerView.LayoutParams(-1, -2); lp.bottomMargin = dp(4);
+            row.setLayoutParams(lp);
+            return new RecyclerView.ViewHolder(row) { };
+        }
+        @Override public void onBindViewHolder(@NonNull RecyclerView.ViewHolder h, int pos) {
+            Prog g = gProgs.get(pos);
+            LinearLayout row = (LinearLayout) h.itemView;
+            TextView tm = (TextView) row.getChildAt(0), t = (TextView) row.getChildAt(1), d = (TextView) row.getChildAt(2);
+            long now = System.currentTimeMillis() / 1000;
+            boolean on = g.a <= now && g.b > now, hl = col == 3 && pos == gSel;
+            java.text.SimpleDateFormat day = new java.text.SimpleDateFormat("EEE", java.util.Locale.getDefault());
+            String dayS = Math.abs(g.a - now) > 12 * 3600 ? day.format(new java.util.Date(g.a * 1000)) + "  " : "";
+            tm.setText(dayS + hm(g.a) + " – " + hm(g.b) + (on ? "   ·   ON NOW" : g.archive ? "   ·   ⟲ WATCH AGAIN" : ""));
+            tm.setTextColor(on ? ACCENT : g.archive ? ACCENT2 : MUTED);
+            t.setText(g.title);
+            d.setText(hl ? g.desc : "");
+            d.setVisibility(hl && !g.desc.isEmpty() ? View.VISIBLE : View.GONE);
+            row.setBackground(hl ? ring(dp(10)) : on ? round(blend(ACCENT, BG, 0.14f), dp(10)) : new ColorDrawable(Color.TRANSPARENT));
+            t.setTextColor(g.b <= now ? MUTED : TEXT);
+            h.itemView.setOnClickListener(v -> { col = 3; gSel = h.getBindingAdapterPosition(); guideOk(); });
+        }
+        @Override public int getItemCount() { return gProgs.size(); }
     }
 
     // ======================= playing =======================
@@ -1498,6 +2443,7 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
                 asking.remove(id);
                 guide.put(id, g);
                 if (infoFor != null && infoFor.id.equals(id)) showInfo(infoFor);
+                if (screen.equals("guide") && infoFor != null && infoFor.id.equals(id)) loadSchedule(infoFor);
                 if (onHome) { if (!heroes.isEmpty() && heroes.get(heroIdx).live) drawHero(); for (RecyclerView rv : rowViews) if (rv.getAdapter() != null) rv.getAdapter().notifyDataSetChanged(); }
                 LinearLayoutManager lm = (LinearLayoutManager) chList.getLayoutManager();
                 int f = lm.findFirstVisibleItemPosition(), la = lm.findLastVisibleItemPosition();
@@ -1522,6 +2468,13 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
     @Override public void onFullscreen(boolean full) {
         if (root == null) return;
         root.setVisibility(full ? View.INVISIBLE : View.VISIBLE);   // nothing drawn behind the picture in full screen
+        NativePlayerPlugin pl = player();
+        if (!full && pl != null && (!pl.hostIsLive() || screen.equals("guide"))) {
+            root.setVisibility(View.VISIBLE);
+            ui.post(() -> { NativePlayerPlugin q = player(); if (q != null && q.hostIsOpen()) q.hostClose(); });
+            if (screen.equals("detail")) ui.postDelayed(this::refreshDetail, 300);
+            return;
+        }
         if (!full) {
             if (onHome) showLive();
             if (curCat != null && !curCat.equals(playingCat) && playingCat != null) showCat(playingCat, false);
@@ -1530,6 +2483,25 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
     }
 
     @Override public void onChannelsKey() { col = 2;  NativePlayerPlugin p = player(); if (p != null) p.hostSetFull(false); }
+
+    @Override public void onProgress(long posMs, long durMs) {
+        NativePlayerPlugin p = player();
+        if (p == null || playKeys.isEmpty()) return;
+        int i = p.hostIndex();
+        if (i < 0 || i >= playKeys.size()) return;
+        String key = playKeys.get(i);
+        long pos = posMs / 1000, dur = durMs / 1000;
+        resumeMap.put(key, new long[]{pos, dur});
+        JSObject d = new JSObject(); d.put("key", key); d.put("pos", pos); d.put("dur", dur);
+        notifyListeners("resume", d);
+    }
+
+    @Override public void onEnded(int index) {
+        NativePlayerPlugin p = player();
+        if (p == null) return;
+        if (index + 1 < playKeys.size() && playKeys.get(index).startsWith("ep:")) p.hostPlay(index + 1);   // next episode
+        else p.hostClose();
+    }
 
     @Override public void onClosed() {
         int old = playingPosInCur();

@@ -924,7 +924,10 @@ function showNativeTv(start){
   document.querySelectorAll('.tab[data-v],#rail .ri').forEach(b => b.classList.toggle('on', b.dataset.v === 'live'));
   TVUI.show({cfg: {server: S.cfg.server, user: S.cfg.user, pass: S.cfg.pass}, format: S.prefs.format || 'ts', theme: themeColours(),
     catsName: listName('get_live_categories'), streamsName: listName('get_live_streams'),
-    vodName: listName('get_vod_streams'), seriesName: listName('get_series'), start: start === 'live' ? 'live' : 'home',
+    vodName: listName('get_vod_streams'), seriesName: listName('get_series'), start: ['live','guide','movies','series','favs'].includes(start) ? start : 'home',
+    vodCatsName: listName('get_vod_categories'), serCatsName: listName('get_series_categories'),
+    favVod: S.fav.vod || [], favSeries: S.fav.series || [], hiddenVod: (S.hidden && S.hidden.vod) || [], hiddenSeries: (S.hidden && S.hidden.series) || [],
+    resumeAll: Object.entries(S.resume).sort((a, b) => b[1].t - a[1].t).slice(0, 400).map(([k, r]) => ({key: k, pos: Math.floor(r.pos || 0), dur: Math.floor(r.dur || 0)})),
     resume: Object.entries(S.resume).filter(([k, r]) => k.startsWith('vod:') && r.pos > 30 && r.pos < r.dur * 0.95).sort((a, b) => b[1].t - a[1].t).slice(0, 15).map(([k, r]) => ({id: k.slice(4), pos: Math.floor(r.pos), dur: Math.floor(r.dur)})),
     fav: S.fav.live, recent: S.recent || [], hidden: (S.hidden && S.hidden.live) || [],
     prefs: {aspect: S.prefs.aspect, sound: S.prefs.sound, bgPlay: S.prefs.bgPlay !== false, rewind: S.prefs.rewind || 0, matchRate: S.prefs.matchRate !== false, stats: !!S.prefs.stats, audioSync: S.prefs.audioSync || 0}
@@ -943,11 +946,13 @@ if(TVUI){
     go('series');
     try{ const ser = await load('series_list', 'get_series'); const x = ser.find(y => String(y.series_id) === String(d.id)); if(x) push(() => seriesDetail(x)); }catch(e){}
   });
+  TVUI.addListener('resume', d => { if(d && d.key){ S.resume[d.key] = {pos: d.pos, dur: d.dur, t: Date.now()}; saveResume(); } });
+  TVUI.addListener('favKind', d => { if(d && (d.kind === 'vod' || d.kind === 'series')){ S.fav[d.kind] = (d.list || []).map(String); saveFav(); } });
   TVUI.addListener('fav', d => { S.fav.live = (d.live || []).map(String); saveFav(); });
   TVUI.addListener('recent', d => { S.recent = (d.list || []).map(String); store.set('recent', S.recent); });
 }
 function go(v, opts){
-  if((v === 'live' || v === 'home') && nativeTvOn()){ showNativeTv(v); return; }
+  if(['live','home','guide','movies','series','favs','search'].includes(v) && nativeTvOn()){ showNativeTv(v); return; }
   S.view = v; S.stack = []; $('#search').value = '';
   document.body.classList.toggle('vhome', v === 'home');
   document.querySelectorAll('.tab[data-v],#rail .ri').forEach(b => b.classList.toggle('on', b.dataset.v === v));

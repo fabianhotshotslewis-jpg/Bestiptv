@@ -323,6 +323,8 @@ public class NativePlayerPlugin extends Plugin {
         void onFullscreen(boolean full);
         void onChannelsKey();
         void onClosed();
+        void onProgress(long posMs, long durMs);
+        void onEnded(int index);
     }
     Host host;
     private android.graphics.Rect hostRect;
@@ -343,6 +345,26 @@ public class NativePlayerPlugin extends Plugin {
         handler.removeCallbacks(tick);
         handler.postDelayed(tick, 5000);
     }
+
+    /** Films and episodes from the native screens: full screen straight away. */
+    public void hostOpenVod(JSONArray its, int idx, long startMs) {
+        ensureView();
+        items = its;
+        index = idx;
+        live = false;
+        hostRect = new android.graphics.Rect(0, 0, 1, 1);
+        rx = 1; ry = 1; rw = 1; rh = 1;
+        askNotificationPermission();
+        applyAspect();
+        applySound();
+        load(index, startMs);
+        side = false;
+        setFull(true);
+        handler.removeCallbacks(tick);
+        handler.postDelayed(tick, 5000);
+    }
+
+    public boolean hostIsLive() { return live; }
 
     public void hostPlay(int i) {
         if (box == null || items == null || i < 0 || i >= items.length()) return;
@@ -685,7 +707,7 @@ public class NativePlayerPlugin extends Plugin {
                     sendProgress();
                     JSObject d = new JSObject();
                     d.put("index", index);
-                    notifyListeners("ended", d);
+                    if (hostShowing()) host.onEnded(index); else notifyListeners("ended", d);
                 }
             }
         });
@@ -916,7 +938,9 @@ public class NativePlayerPlugin extends Plugin {
     }
 
     private void sendProgress() {
-        if (player != null && !live) notifyListeners("progress", state());
+        if (player == null || live) return;
+        if (hostShowing()) { long d = player.getDuration(); if (d > 0) host.onProgress(player.getCurrentPosition(), d); }
+        else notifyListeners("progress", state());
     }
 
     private void startService() {
