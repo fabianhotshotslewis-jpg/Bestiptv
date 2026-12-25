@@ -354,6 +354,7 @@ public class NativePlayerPlugin extends Plugin {
             if (k == KeyEvent.KEYCODE_DPAD_DOWN || k == KeyEvent.KEYCODE_CHANNEL_DOWN) { zap(1); return true; }
         }
         if (!view.isControllerFullyVisible() && (k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER)) {
+            if (isTv() && live && !shifting) { if (full) showOptions(); return true; }
             view.showController();
             return true;
         }
@@ -654,7 +655,7 @@ public class NativePlayerPlugin extends Plugin {
         }
         box.setLayoutParams(lp);
         box.bringToFront();
-        view.setUseController(!inPip);
+        applyControllerUse();
         if (inPip) banner.setVisibility(View.GONE);
     }
 
@@ -703,6 +704,7 @@ public class NativePlayerPlugin extends Plugin {
         retries = 0;
         fpsCount = 0; fpsLastUs = -1; fpsPosted = false; measuredFps = 0; dropped = 0; jerkySince = 0; SteadyVideoRenderer.lateShown = 0; SteadyVideoRenderer.lateSumUs = 0; playedOnce = false; reconnects = 0;
         prepare(it.optString("url"), startMs);
+        applyControllerUse();
         String sub = it.optString("sub", "");
         nowTitle = it.optString("title", "IslandView");
         if (serviceOn) startService();
@@ -729,7 +731,7 @@ public class NativePlayerPlugin extends Plugin {
             @Override public void onReady(String uri) {
                 handler.post(() -> {
                     if (player == null || rec != me[0]) return;
-                    shifting = true;
+                    shifting = true; applyControllerUse();
                     setSeekButtons();
                     handler.removeCallbacks(recTimeout);
                     MediaItem item = new MediaItem.Builder().setUri(uri)
@@ -749,7 +751,7 @@ public class NativePlayerPlugin extends Plugin {
             }
         });
         rec = me[0];
-        shifting = false;
+        shifting = false; applyControllerUse();
         setSeekButtons();
         rec.start();
         handler.removeCallbacks(recTimeout);
@@ -771,7 +773,7 @@ public class NativePlayerPlugin extends Plugin {
     private void stopRec() {
         handler.removeCallbacks(recTimeout);
         if (rec != null) { rec.stop(); rec = null; }
-        shifting = false;
+        shifting = false; applyControllerUse();
         setSeekButtons();
     }
 
@@ -1366,8 +1368,16 @@ public class NativePlayerPlugin extends Plugin {
         bar.addView(b, lp);
     }
 
+    private void applyControllerUse() {
+        if (view == null) return;
+        boolean use = !inPip && !(isTv() && live && !shifting);
+        view.setUseController(use);
+        if (!use && bar != null) bar.setVisibility(View.GONE);
+    }
+
     private final Runnable hideSysBarR = this::hideSysBar;
     private void showSysBar() {
+        if (isTv()) { showOptions(); return; }   // TVs: one Options list instead of a button bar
         if (bar == null || !full || inPip) return;
         updateBarButtons();
         boolean was = bar.getVisibility() == View.VISIBLE;
@@ -1389,7 +1399,7 @@ public class NativePlayerPlugin extends Plugin {
     private void updateBar(boolean controllerVisible) {
         if (bar == null) return;
         if (sysUrl != null) return;   // the TV's player has its own show/hide
-        bar.setVisibility(full && controllerVisible && !inPip ? View.VISIBLE : View.GONE);
+        bar.setVisibility(full && controllerVisible && !inPip && !isTv() ? View.VISIBLE : View.GONE);
         updateBarButtons();
     }
 
