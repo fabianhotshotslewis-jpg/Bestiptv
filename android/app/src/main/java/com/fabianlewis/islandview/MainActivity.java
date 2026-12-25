@@ -49,6 +49,7 @@ public class MainActivity extends BridgeActivity {
                 if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) t.onBack();
                 return true;
             }
+            if (t.handleKey(e)) return true;
             return super.dispatchKeyEvent(e);
         }
         // TV remote arrows go straight to the app's own navigation, whatever part of the screen

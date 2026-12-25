@@ -270,8 +270,7 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
             t.setText(it[1]);
             t.setTextColor(textColors(it[0].equals("live") ? ACCENT : TEXT));
             t.setBackground(rowBg());
-            t.setFocusable(true);
-            t.setFocusableInTouchMode(true);
+            t.setFocusable(false);
             t.setPadding(dp(12), dp(10), dp(12), dp(10));
             final String to = it[0];
             t.setOnClickListener(v -> { if (to.equals("live")) focusChannels(); else nav(to); });
@@ -504,7 +503,7 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
                     status.setVisibility(View.VISIBLE);
                     status.setText("Couldn't load the channels (" + (e.getMessage() == null ? "no connection" : e.getMessage()) + ").\nPress OK on Live TV to try again.");
                     rail.getChildAt(1).setOnClickListener(v -> loadData(true));
-                    rail.getChildAt(1).requestFocus();
+                    col = 0; railSel = 1; redrawRail();
                 });
             }
         });
@@ -580,7 +579,8 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
         status.setVisibility(curList.isEmpty() ? View.VISIBLE : View.GONE);
         if (curList.isEmpty()) status.setText(id.equals("__fav") ? "No favourites yet.\nHold OK on a channel to add it." : id.equals("__rec") ? "Channels you watch show up here." : "No channels in this category.");
         int pi = playingPosInCur();
-        chList.scrollToPosition(pi >= 0 ? pi : 0);
+        chSel = pi >= 0 ? pi : 0;
+        chList.scrollToPosition(chSel);
     }
 
     private int playingPosInCur() {
@@ -598,14 +598,13 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
     private void focusChannels() {
         if (curList.isEmpty()) { focusCats(); return; }
         int pos = playingPosInCur();
-        if (pos < 0) {
-            LinearLayoutManager lm = (LinearLayoutManager) chList.getLayoutManager();
-            pos = Math.max(0, lm.findFirstVisibleItemPosition());
-        }
-        focusRow(chList, pos);
+        if (pos >= 0) chSel = pos;
+        chSel = Math.max(0, Math.min(chSel, curList.size() - 1));
+        col = 2;
+        redrawSelection();
     }
 
-    private void focusCats() { focusRow(catList, Math.max(0, catIndex(curCat))); }
+    private void focusCats() { col = 1; catSel = Math.max(0, catIndex(curCat)); redrawSelection(); }
 
     private void focusRow(RecyclerView rv, int pos) {
         RecyclerView.ViewHolder h = rv.findViewHolderForAdapterPosition(pos);
@@ -620,6 +619,116 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
         }
         rv.scrollToPosition(pos);
         rv.post(() -> { RecyclerView.ViewHolder h2 = rv.findViewHolderForAdapterPosition(pos); if (h2 != null) h2.itemView.requestFocus(); });
+    }
+
+
+    // ======================= remote: handled here, not by Android's focus =======================
+    // Some TVs never hand focus to native rows, so this screen keeps its own "where am I" and
+    // draws the yellow highlight itself.
+    private int col = 2;          // 0 menu, 1 categories, 2 channels
+    private int railSel = 1, catSel = 0, chSel = 0;
+    private long okDownAt = 0;
+    private boolean okLong = false;
+    private final Runnable okLongR = () -> { okLong = true; selectLong(); };
+
+    /** Called by MainActivity for every key while this screen is showing. True = used. */
+    public boolean handleKey(KeyEvent e) {
+        int k = e.getKeyCode();
+        boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
+        boolean ok = k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER || k == KeyEvent.KEYCODE_NUMPAD_ENTER || k == KeyEvent.KEYCODE_BUTTON_A;
+        if (ok) {
+            if (down) {
+                if (e.getRepeatCount() == 0) { okLong = false; okDownAt = e.getEventTime(); ui.removeCallbacks(okLongR); ui.postDelayed(okLongR, 600); }
+            } else {
+                ui.removeCallbacks(okLongR);
+                if (!okLong) selectOk();
+                okLong = false;
+            }
+            return true;
+        }
+        if (!down) return k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_DPAD_DOWN || k == KeyEvent.KEYCODE_DPAD_LEFT || k == KeyEvent.KEYCODE_DPAD_RIGHT;
+        switch (k) {
+            case KeyEvent.KEYCODE_DPAD_UP: move(-1); return true;
+            case KeyEvent.KEYCODE_DPAD_DOWN: move(1); return true;
+            case KeyEvent.KEYCODE_PAGE_UP: case KeyEvent.KEYCODE_CHANNEL_UP: move(-8); return true;
+            case KeyEvent.KEYCODE_PAGE_DOWN: case KeyEvent.KEYCODE_CHANNEL_DOWN: move(8); return true;
+            case KeyEvent.KEYCODE_DPAD_LEFT: setCol(col - 1); return true;
+            case KeyEvent.KEYCODE_DPAD_RIGHT: setCol(col + 1); return true;
+            case KeyEvent.KEYCODE_MENU: selectLong(); return true;
+        }
+        return false;
+    }
+
+    private void setCol(int c) {
+        c = Math.max(0, Math.min(2, c));
+        if (c == 2 && curList.isEmpty()) c = col == 2 ? 2 : 1;
+        if (c == col) return;
+        if (col == 1 && c == 2) { ui.removeCallbacks(catSwitch); if (catSel < catRows.size()) showCat(catRows.get(catSel).id, false); }
+        col = c;
+        if (col == 2) { int pp = playingPosInCur(); if (pp >= 0) chSel = pp; chSel = Math.max(0, Math.min(chSel, curList.size() - 1)); }
+        if (col == 1) catSel = Math.max(0, catIndex(curCat));
+        redrawSelection();
+    }
+
+    private void move(int d) {
+        if (col == 0) { railSel = Math.max(1, Math.min(rail.getChildCount() - 1, railSel + (d > 0 ? 1 : -1))); redrawRail(); return; }
+        if (col == 1) {
+            int old = catSel;
+            catSel = Math.max(0, Math.min(catRows.size() - 1, catSel + d));
+            if (old != catSel) {
+                catAdapter.notifyItemChanged(old); catAdapter.notifyItemChanged(catSel); keepVisible(catList, catSel);
+                pendingCat = catRows.get(catSel).id; ui.removeCallbacks(catSwitch); ui.postDelayed(catSwitch, 220);
+            }
+            return;
+        }
+        if (curList.isEmpty()) return;
+        int old = chSel;
+        chSel = Math.max(0, Math.min(curList.size() - 1, chSel + d));
+        if (old != chSel) { chAdapter.notifyItemChanged(old); chAdapter.notifyItemChanged(chSel); keepVisible(chList, chSel); showInfo(curList.get(chSel)); }
+    }
+
+    private void selectOk() {
+        if (col == 0) { View v = rail.getChildAt(railSel); if (v != null) v.performClick(); return; }
+        if (col == 1) { ui.removeCallbacks(catSwitch); if (catSel < catRows.size()) showCat(catRows.get(catSel).id, false); setCol(2); return; }
+        play(chSel);
+    }
+
+    private void selectLong() { if (col == 2) longPress(chSel); }
+
+    /** Keep the highlighted row in the middle part of the list. */
+    private void keepVisible(RecyclerView rv, int pos) {
+        LinearLayoutManager lm = (LinearLayoutManager) rv.getLayoutManager();
+        int first = lm.findFirstCompletelyVisibleItemPosition(), last = lm.findLastCompletelyVisibleItemPosition();
+        if (first == RecyclerView.NO_POSITION || pos <= first + 1 || pos >= last - 1) {
+            View any = lm.getChildCount() > 0 ? lm.getChildAt(0) : null;
+            int rowH = any != null ? any.getHeight() : dp(52);
+            lm.scrollToPositionWithOffset(pos, Math.max(0, rv.getHeight() / 2 - rowH / 2));
+        }
+    }
+
+    private void redrawRail() {
+        for (int i = 1; i < rail.getChildCount(); i++) {
+            TextView t = (TextView) rail.getChildAt(i);
+            boolean on = col == 0 && i == railSel;
+            t.setBackground(on ? round(FOCUS, dp(8)) : new ColorDrawable(Color.TRANSPARENT));
+            t.setTextColor(on ? FOCUS_TEXT : (i == 1 ? ACCENT : TEXT));
+        }
+    }
+
+    private void redrawSelection() {
+        redrawRail();
+        catAdapter.notifyDataSetChanged();
+        chAdapter.notifyDataSetChanged();
+        if (col == 1) keepVisible(catList, catSel);
+        if (col == 2 && !curList.isEmpty()) { keepVisible(chList, chSel); showInfo(curList.get(chSel)); }
+    }
+
+    private void paintRow(LinearLayout row, boolean hl, boolean sel, int[] normalColors) {
+        row.setBackground(hl ? round(FOCUS, dp(8)) : sel ? round(ROW_SEL, dp(8)) : new ColorDrawable(Color.TRANSPARENT));
+        for (int i = 0; i < row.getChildCount() && i < normalColors.length; i++) {
+            View c = row.getChildAt(i);
+            if (c instanceof TextView && normalColors[i] != 0) ((TextView) c).setTextColor(hl ? FOCUS_TEXT : normalColors[i]);
+        }
     }
 
     // ======================= playing =======================
@@ -758,7 +867,7 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
         }
     }
 
-    @Override public void onChannelsKey() { NativePlayerPlugin p = player(); if (p != null) p.hostSetFull(false); }
+    @Override public void onChannelsKey() { col = 2;  NativePlayerPlugin p = player(); if (p != null) p.hostSetFull(false); }
 
     @Override public void onClosed() {
         int old = playingPosInCur();
@@ -779,9 +888,7 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
             LinearLayout row = new LinearLayout(parent.getContext());
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setFocusable(true);
-            row.setFocusableInTouchMode(true);
-            row.setBackground(rowBg());
+            row.setFocusable(false);
             row.setPadding(dp(12), dp(10), dp(12), dp(10));
             TextView name = text(15, TEXT, true);
             name.setDuplicateParentStateEnabled(true);
@@ -802,7 +909,7 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
             LinearLayout row = (LinearLayout) h.itemView;
             ((TextView) row.getChildAt(0)).setText(c.name);
             ((TextView) row.getChildAt(1)).setText(String.valueOf(c.count));
-            row.setSelected(c.id.equals(curCat));
+            paintRow(row, col == 1 && pos == catSel, c.id.equals(curCat), new int[]{TEXT, MUTED});
             row.setOnFocusChangeListener((v, has) -> {
                 if (!has) return;
                 int p = h.getBindingAdapterPosition();
@@ -845,9 +952,7 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
             LinearLayout row = new LinearLayout(parent.getContext());
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setFocusable(true);
-            row.setFocusableInTouchMode(true);
-            row.setBackground(rowBg());
+            row.setFocusable(false);
             row.setPadding(dp(8), dp(6), dp(12), dp(6));
             TextView num = text(14, MUTED, false);
             num.setDuplicateParentStateEnabled(true);
@@ -885,9 +990,9 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
             name.setText(playing ? "▶  " + c.name : c.name);
             name.setTextColor(textColors(playing ? PLAYING : TEXT));
             ((TextView) row.getChildAt(3)).setText(fav.contains(c.id) ? "★" : "");
-            ((TextView) row.getChildAt(3)).setTextColor(textColors(ACCENT));
+            paintRow(row, col == 2 && pos == chSel, false, new int[]{MUTED, 0, playing ? PLAYING : TEXT, ACCENT});
             row.setOnFocusChangeListener((v, has) -> { if (has) { int p = h.getBindingAdapterPosition(); if (p >= 0 && p < curList.size()) showInfo(curList.get(p)); } });
-            row.setOnClickListener(v -> play(h.getBindingAdapterPosition()));
+            row.setOnClickListener(v -> { int p = h.getBindingAdapterPosition(); if (p < 0) return; col = 2; chSel = p; redrawSelection(); play(p); });
             row.setOnLongClickListener(v -> { longPress(h.getBindingAdapterPosition()); return true; });
             row.setOnKeyListener((v, k, e) -> {
                 if (e.getAction() == KeyEvent.ACTION_DOWN && k == KeyEvent.KEYCODE_DPAD_LEFT) { focusCats(); return true; }
