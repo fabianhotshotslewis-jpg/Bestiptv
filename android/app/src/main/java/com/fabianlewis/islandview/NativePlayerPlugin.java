@@ -748,8 +748,17 @@ public class NativePlayerPlugin extends Plugin {
         }
         box.setLayoutParams(lp);
         box.bringToFront();
+        refitPicture();
         applyControllerUse();
         if (inPip) banner.setVisibility(View.GONE);
+    }
+
+    /** After the picture area changes size (full screen, preview, pop-out), fit the picture to it straight away. */
+    private void refitPicture() {
+        if (box == null) return;
+        box.post(this::applyAspect);
+        handler.postDelayed(this::applyAspect, 200);
+        handler.postDelayed(this::applyAspect, 600);
     }
 
     private void setFull(boolean f) {
