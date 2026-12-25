@@ -1029,7 +1029,7 @@ document.addEventListener('touchend', e => {
 
 /* ================= HOME ================= */
 const pct = p => p ? Math.max(0, Math.min(100, (nowTs() - p.start_timestamp) / Math.max(1, p.stop_timestamp - p.start_timestamp) * 100)) : 0;
-function chCard(s, i){ return `<button class="chc f" data-i="${i}"><div class="tileArt"><span class="live">LIVE</span>${img(s.stream_icon)}</div><div class="nm">${esc(s.name)}</div><div class="now" id="hn${s.stream_id}"></div><i class="pbar" id="hb${s.stream_id}"><b style="width:0"></b></i></button>`; }
+function chCard(s, i){ return `<button class="chc f" data-i="${i}" data-sid="${esc(s.stream_id)}"><div class="tileArt"><span class="live">LIVE</span>${img(s.stream_icon)}</div><div class="nm">${esc(s.name)}</div><div class="now" id="hn${s.stream_id}"></div><i class="pbar" id="hb${s.stream_id}"><b style="width:0"></b></i></button>`; }
 function wireChRow(el, list){
   el.querySelectorAll('.chc').forEach(b => b.onclick = () => { liveList = list; playLive(+b.dataset.i); });
   pool(list.slice(0, 20), 4, async s => {
@@ -1171,7 +1171,7 @@ async function renderLive(){
 }
 const CHUNK = kbMode ? 60 : 120;
 function chRow(s, i){ return `
-    <button class="ch f" data-i="${i}">
+    <button class="ch f" data-i="${i}" data-sid="${esc(s.stream_id)}">
       <span class="num">${esc(s.num || i+1)}</span>${img(s.stream_icon)}
       <span class="meta"><div class="nm">${esc(s.name)}${+s.tv_archive ? '<span class="badge">CATCH-UP</span>' : ''}${S.fav.live.includes(String(s.stream_id)) ? ' <span class="star">★</span>' : ''}</div>
       <div class="now" id="now${s.stream_id}"></div><i class="pbar" id="pb${s.stream_id}"><b style="width:0"></b></i></span>
@@ -1333,7 +1333,7 @@ function growGrid(items, card, open){
   more();
   C.onscroll = () => { if(C.scrollTop + C.clientHeight > C.scrollHeight - 900) more(); };
 }
-const vodCard = m => `<button class="card f" data-id="${esc(m.stream_id)}">${img(m.stream_icon, 'pos')}<div class="ttl">${S.fav.vod.includes(String(m.stream_id)) ? '<span class="star">★</span> ' : ''}${esc(m.name)}</div>${progressBar('vod:'+m.stream_id)}</button>`;
+const vodCard = m => `<button class="card f" data-id="${esc(m.stream_id)}" data-kind="vod">${img(m.stream_icon, 'pos')}<div class="ttl">${S.fav.vod.includes(String(m.stream_id)) ? '<span class="star">★</span> ' : ''}${esc(m.name)}</div>${progressBar('vod:'+m.stream_id)}</button>`;
 async function movieDetail(m){
   const C = $('#content');
   document.body.classList.add('detail'); C.scrollTop = 0;
@@ -1378,7 +1378,7 @@ function drawSeries(){
   C.innerHTML = catBtn() + (items.length ? `<div class="grid" id="mainGrid"></div>` : '<div class="empty">No series here.</div>');
   if(items.length) growGrid(items, seriesCard, b => push(() => seriesDetail(byId.get(b.dataset.id))));
 }
-const seriesCard = s => `<button class="card f" data-id="${esc(s.series_id)}">${img(s.cover, 'pos')}<div class="ttl">${S.fav.series.includes(String(s.series_id)) ? '<span class="star">★</span> ' : ''}${esc(s.name)}</div></button>`;
+const seriesCard = s => `<button class="card f" data-id="${esc(s.series_id)}" data-kind="series">${img(s.cover, 'pos')}<div class="ttl">${S.fav.series.includes(String(s.series_id)) ? '<span class="star">★</span> ' : ''}${esc(s.name)}</div></button>`;
 async function seriesDetail(s, season){
   const C = $('#content');
   document.body.classList.add('detail');
@@ -1442,7 +1442,7 @@ async function renderFavs(){
     const R = ser.filter(x => S.fav.series.includes(String(x.series_id)));
     if(!L.length && !V.length && !R.length){ C.innerHTML = '<div class="empty">No favourites yet. Use ☆ on any channel, movie or series to add it here.</div>'; return; }
     liveList = L;
-    C.innerHTML = (L.length ? `<h3 style="margin:4px 0 10px">Channels</h3>${L.map((s, i) => `<button class="ch f" data-i="${i}">${img(s.stream_icon)}<span class="meta"><div class="nm">${esc(s.name)}</div><div class="now" id="now${s.stream_id}"></div></span></button>`).join('')}` : '')
+    C.innerHTML = (L.length ? `<h3 style="margin:4px 0 10px">Channels</h3>${L.map((s, i) => `<button class="ch f" data-i="${i}" data-sid="${esc(s.stream_id)}">${img(s.stream_icon)}<span class="meta"><div class="nm">${esc(s.name)}</div><div class="now" id="now${s.stream_id}"></div></span></button>`).join('')}` : '')
       + (V.length ? `<h3 style="margin:18px 0 10px">Movies</h3><div class="grid" id="fv">${V.map(vodCard).join('')}</div>` : '')
       + (R.length ? `<h3 style="margin:18px 0 10px">Series</h3><div class="grid" id="fs">${R.map(seriesCard).join('')}</div>` : '');
     C.querySelectorAll('.ch').forEach(b => b.onclick = () => playLive(+b.dataset.i));
@@ -1509,7 +1509,7 @@ ${isM3U() ? '' : `<div class="row"><span>Status</span><span>${esc(ui.status || '
     <div id="hideList" class="loading">Loading…</div>
   </div>
   <div class="box"><details class="help"><summary class="f">Remote control & keyboard keys</summary>
-    <p>Arrows move around. OK/Enter selects. Videos start in half screen so you can keep browsing; ⋯ Player options under the picture has full screen, channel up/down, favourite, aspect ratio, picture quality, sound and close; on wide screens it shrinks while you scroll and grows back when you stop. In full screen, Left or ☰ Channels opens the channel list beside the picture. ⧉ Pop out (phones, tablets and computers) keeps the picture floating over other apps. ⛶ Full screen enlarges the picture, and so does pressing OK again on the channel that's already playing; Back returns to half screen, and ✕ Close stops it. Back/Esc goes back. While watching live TV: Up/Down changes channel; on Android, press OK to bring up the bar, then use ⟲ and ⟳ to rewind or skip forward. While watching a movie: Left/Right skips 10 seconds, OK pauses.</p></details></div>`;
+    <p>Arrows move around. OK/Enter selects. Hold OK on a channel, film or series (or press and hold it on a touch screen) for its panel: favourite, play full screen and, for the channel playing, aspect ratio, picture quality and sound. Videos start in half screen so you can keep browsing; ⋯ Player options under the picture has full screen, channel up/down, favourite, aspect ratio, picture quality, sound and close; on wide screens it shrinks while you scroll and grows back when you stop. In full screen, Left or ☰ Channels opens the channel list beside the picture. ⧉ Pop out (phones, tablets and computers) keeps the picture floating over other apps. ⛶ Full screen enlarges the picture, and so does pressing OK again on the channel that's already playing; Back returns to half screen, and ✕ Close stops it. Back/Esc goes back. While watching live TV: Up/Down changes channel; on Android, press OK to bring up the bar, then use ⟲ and ⟳ to rewind or skip forward. While watching a movie: Left/Right skips 10 seconds, OK pauses.</p></details></div>`;
   if($('#sExit')) $('#sExit').onclick = confirmExit;
   $('#sOut').onclick = () => { store.set('cfg', null); S.cfg = null; S.data = {}; S.m3u = null; showLogin(); };
   $('#sRefresh').onclick = async () => { if(FF) await FF.clear().catch(() => {}); S.data = {}; S.epg = {}; S.m3u = null; toast('Downloading fresh lists…'); go('live'); };
@@ -1583,11 +1583,15 @@ function attachMedia(v, url, keep){
   }
   v.src = url; keep(null); return null;
 }
+let fullNext = false;
 async function openPlayer(o){
   stopPreview();
   // keep full screen if already watching full screen, otherwise follow the setting (half screen by default)
-  o.full = P ? !!P.full : !!S.prefs.startFull;
+  o.full = fullNext || (P ? !!P.full : !!S.prefs.startFull);
+  const wasFull = !!(P && P.full);
+  fullNext = false;
   P = o;
+  if(o.full && !wasFull && NP && npList && o.kind === 'live' && !o.catchup && npList === liveList) setTimeout(() => NP.setFullscreen({full: true}).catch(()=>{}), 50);
   setDock(true);
   if(DESK && DESK.keepAwake) DESK.keepAwake(true);
   if(document.body.classList.contains('side')) setTimeout(drawSide, 0);
@@ -1935,7 +1939,7 @@ function setSide(on){
 }
 function drawSide(){
   const L = $('#sideList'); if(!L || !P) return;
-  L.innerHTML = liveList.slice(0, 400).map((s, i) => `<button class="ch f ${i === P.idx ? 'on' : ''}" data-i="${i}"><span class="num">${esc(s.num || i+1)}</span>${img(s.stream_icon)}<span class="meta"><div class="nm">${esc(s.name)}</div><div class="now" id="snow${s.stream_id}"></div></span></button>`).join('');
+  L.innerHTML = liveList.slice(0, 400).map((s, i) => `<button class="ch f ${i === P.idx ? 'on' : ''}" data-i="${i}" data-sid="${esc(s.stream_id)}"><span class="num">${esc(s.num || i+1)}</span>${img(s.stream_icon)}<span class="meta"><div class="nm">${esc(s.name)}</div><div class="now" id="snow${s.stream_id}"></div></span></button>`).join('');
   L.querySelectorAll('.ch').forEach(b => b.onclick = () => playLive(+b.dataset.i));
   const cur = L.querySelector('.ch.on'); if(cur){ cur.scrollIntoView({block:'center'}); cur.focus({preventScroll:true}); }
   pool(liveList.slice(Math.max(0, P.idx - 15), P.idx + 25), 5, async s => {
@@ -2055,6 +2059,58 @@ if(NP){
   });
 }
 
+/* ================= long press: channel / title panel ================= */
+// Hold OK on the remote (or press and hold on a touch screen) on a channel, film or series.
+const LP_TARGET = '[data-sid],.card[data-kind]';
+let lpEl = null, lpTimer = 0, lpFired = false;
+function longPanel(el){
+  if(el.dataset.sid){
+    const id = String(el.dataset.sid), fav = S.fav.live.includes(id);
+    const playing = P && P.kind === 'live' && !P.catchup && P.stream && String(P.stream.stream_id) === id;
+    const name = (el.querySelector('.nm') || el).textContent.trim().replace(/CATCH-UP|★/g, '').trim();
+    const opts = [
+      playing ? null : {label: '▶ Play', act: () => el.click()},
+      {label: '⛶ Play full screen', act: () => { if(playing) goFull(true); else { fullNext = true; el.click(); } }},
+      {label: fav ? '★ Remove from favourites' : '☆ Add to favourites', act: () => {
+        toggleFav('live', id);
+        const nm = el.querySelector('.nm');   // show the star straight away
+        if(nm){ const st = nm.querySelector('.star'); if(fav && st) st.remove(); else if(!fav && !st) nm.insertAdjacentHTML('beforeend', ' <span class="star">★</span>'); }
+        if(playing) renderDockInfo();
+      }},
+      playing ? {label: '▣ Aspect ratio', act: aspectMenu} : null,
+      playing ? {label: 'HD Picture quality', act: qualityMenu} : null,
+      playing ? {label: '♫ Sound', act: soundMenu} : null,
+      playing ? {label: '✕ Stop playing', act: () => closePlayer()} : null,
+    ].filter(Boolean);
+    openMenu(name || 'Channel', opts, x => setTimeout(x.act, 0));
+    return;
+  }
+  const kind = el.dataset.kind, id = String(el.dataset.id), fav = S.fav[kind].includes(id);
+  const name = (el.querySelector('.ttl') || el).textContent.replace('★', '').trim();
+  openMenu(name, [
+    {label: kind === 'vod' ? 'ⓘ Open film' : 'ⓘ Open series', act: () => el.click()},
+    {label: fav ? '★ Remove from favourites' : '☆ Add to favourites', act: () => {
+      toggleFav(kind, id);
+      const t = el.querySelector('.ttl'); if(t){ const st = t.querySelector('.star'); if(fav && st) st.remove(); else if(!fav && !st) t.insertAdjacentHTML('afterbegin', '<span class="star">★</span> '); }
+    }},
+  ], x => setTimeout(x.act, 0));
+}
+document.addEventListener('keyup', e => {
+  const k = KEYMAP[e.key] || e.key || KEYMAP[e.keyCode];
+  if(k !== 'Enter' && e.keyCode !== 13 && e.keyCode !== 23) return;
+  if(!lpEl) return;
+  clearTimeout(lpTimer);
+  const el = lpEl; lpEl = null;
+  e.preventDefault();
+  if(!lpFired) el.click();   // a short press: same as before
+}, true);
+document.addEventListener('contextmenu', e => {   // press-and-hold on a touch screen, right-click on a computer
+  const el = e.target.closest && e.target.closest(LP_TARGET);
+  if(!el) return;
+  e.preventDefault();
+  longPanel(el);
+});
+
 /* ================= remote / keyboard navigation ================= */
 function visibleFocusables(){
   const root = P && P.full && !NP ? $('#player') : !$('#login').classList.contains('hide') ? $('#login') : document;
@@ -2112,6 +2168,19 @@ const KEYMAP = {Up:'ArrowUp', Down:'ArrowDown', Left:'ArrowLeft', Right:'ArrowRi
 document.addEventListener('keydown', e => {
   let k = KEYMAP[e.key] || e.key;   // older TVs use other names for the arrow buttons
   if(!k || k === 'Unidentified') k = KEYMAP[e.keyCode] || k || '';
+  // OK held down on a channel / film / series: open its panel; a short press still plays/opens it (on release)
+  const isOk = k === 'Enter' || e.keyCode === 13 || e.keyCode === 23;
+  if(isOk && lpEl){ e.preventDefault(); e.stopImmediatePropagation(); return; }   // OK still held: ignore its repeats (also over the panel)
+  if(isOk && $('#menu').classList.contains('hide')){
+    const el = document.activeElement && document.activeElement.closest && document.activeElement.closest(LP_TARGET);
+    if(el && el === document.activeElement){
+      e.preventDefault(); e.stopImmediatePropagation();
+      if(e.repeat || lpEl) return;
+      lpEl = el; lpFired = false;
+      lpTimer = setTimeout(() => { lpFired = true; longPanel(el); setTimeout(() => { if(lpEl === el) lpEl = null; }, 4000); }, 550);
+      return;
+    }
+  }
   if(k === 'Enter' && e.key !== 'Enter' && document.activeElement && document.activeElement.click){ e.preventDefault(); document.activeElement.click(); return; }
   const inInput = e.target.tagName === 'INPUT' && e.target.type !== 'range';
   if(k.startsWith('Arrow') || k === 'Enter'){ kbMode = true; document.body.classList.add('kbm'); }
