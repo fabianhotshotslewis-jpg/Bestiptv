@@ -722,8 +722,8 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
 
     // ======================= lists =======================
 
-    private final Runnable catSwitch = () -> { if (pendingCat != null) showCat(pendingCat, false); };
     private String pendingCat = null;
+    private final Runnable catSwitch = () -> { if (pendingCat != null) showCat(pendingCat, false); };
 
     class CatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         @NonNull @Override public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int type) {
