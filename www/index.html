@@ -923,6 +923,7 @@ function showNativeTv(){
 }
 if(TVUI){
   TVUI.addListener('nav', d => { const to = d.to === 'search' ? 'search' : d.to; go(to); setTimeout(() => focusFirst($('#content')), 150); });
+  TVUI.addListener('classic', () => { S.prefs.nativeTv = false; savePrefs(); go('live'); toast('Classic screen on. You can switch back in Settings > Playback > TV screens.'); });
   TVUI.addListener('fav', d => { S.fav.live = (d.live || []).map(String); saveFav(); });
   TVUI.addListener('recent', d => { S.recent = (d.list || []).map(String); store.set('recent', S.recent); });
 }

@@ -195,6 +195,7 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
                 .setTitle("Exit IslandView?")
                 .setPositiveButton("Exit", (d, w) -> getActivity().finishAndRemoveTask())
                 .setNegativeButton("Cancel", null)
+                .setNeutralButton("Use classic screen", (d, w) -> { leave(); notifyListeners("classic", new JSObject()); })
                 .show();
     }
 
