@@ -136,7 +136,11 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
             root.setVisibility(View.VISIBLE);
             root.bringToFront();
             showing = true;
-            getBridge().getWebView().setVisibility(View.INVISIBLE);   // nothing drawn behind = quicker
+            View wv = getBridge().getWebView();
+            wv.clearFocus();
+            wv.setFocusable(false);
+            wv.setFocusableInTouchMode(false);
+            wv.setVisibility(View.INVISIBLE);   // nothing drawn behind = quicker
             if (all.isEmpty()) loadData(false); else { refreshCats(); focusStart(); }
             call.resolve();
         });
@@ -201,8 +205,11 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
         NativePlayerPlugin p = player();
         if (p != null && p.hostIsOpen()) p.hostClose();
         if (root != null) root.setVisibility(View.GONE);
-        getBridge().getWebView().setVisibility(View.VISIBLE);
-        getBridge().getWebView().requestFocus();
+        View wv = getBridge().getWebView();
+        wv.setFocusable(true);
+        wv.setFocusableInTouchMode(true);
+        wv.setVisibility(View.VISIBLE);
+        wv.requestFocus();
     }
 
     private void nav(String to) {
@@ -264,11 +271,18 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
             t.setTextColor(textColors(it[0].equals("live") ? ACCENT : TEXT));
             t.setBackground(rowBg());
             t.setFocusable(true);
+            t.setFocusableInTouchMode(true);
             t.setPadding(dp(12), dp(10), dp(12), dp(10));
             final String to = it[0];
             t.setOnClickListener(v -> { if (to.equals("live")) focusChannels(); else nav(to); });
             t.setOnKeyListener((v, k, e) -> {
-                if (e.getAction() == KeyEvent.ACTION_DOWN && k == KeyEvent.KEYCODE_DPAD_RIGHT) { focusCats(); return true; }
+                if (e.getAction() != KeyEvent.ACTION_DOWN) return false;
+                if (k == KeyEvent.KEYCODE_DPAD_RIGHT) { focusCats(); return true; }
+                if (k == KeyEvent.KEYCODE_DPAD_DOWN || k == KeyEvent.KEYCODE_DPAD_UP) {
+                    int i = rail.indexOfChild(v) + (k == KeyEvent.KEYCODE_DPAD_DOWN ? 1 : -1);
+                    if (i >= 1 && i < rail.getChildCount()) rail.getChildAt(i).requestFocus();
+                    return true;
+                }
                 return false;
             });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
@@ -595,7 +609,15 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
 
     private void focusRow(RecyclerView rv, int pos) {
         RecyclerView.ViewHolder h = rv.findViewHolderForAdapterPosition(pos);
-        if (h != null) { h.itemView.requestFocus(); return; }
+        if (h != null) {
+            h.itemView.requestFocus();
+            // keep a row of room above/below so you can see where you're going
+            LinearLayoutManager lm = (LinearLayoutManager) rv.getLayoutManager();
+            int first = lm.findFirstCompletelyVisibleItemPosition(), last = lm.findLastCompletelyVisibleItemPosition();
+            if (pos >= last && pos + 1 < rv.getAdapter().getItemCount()) rv.scrollBy(0, h.itemView.getHeight());
+            else if (pos <= first && pos > 0) rv.scrollBy(0, -h.itemView.getHeight());
+            return;
+        }
         rv.scrollToPosition(pos);
         rv.post(() -> { RecyclerView.ViewHolder h2 = rv.findViewHolderForAdapterPosition(pos); if (h2 != null) h2.itemView.requestFocus(); });
     }
@@ -758,6 +780,7 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setFocusable(true);
+            row.setFocusableInTouchMode(true);
             row.setBackground(rowBg());
             row.setPadding(dp(12), dp(10), dp(12), dp(10));
             TextView name = text(15, TEXT, true);
@@ -805,6 +828,11 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
                     return true;
                 }
                 if (k == KeyEvent.KEYCODE_DPAD_LEFT) { rail.getChildAt(1).requestFocus(); return true; }
+                if (k == KeyEvent.KEYCODE_DPAD_DOWN || k == KeyEvent.KEYCODE_DPAD_UP) {
+                    int p = h.getBindingAdapterPosition() + (k == KeyEvent.KEYCODE_DPAD_DOWN ? 1 : -1);
+                    if (p >= 0 && p < catRows.size()) focusRow(catList, p);
+                    return true;
+                }
                 return false;
             });
         }
@@ -818,6 +846,7 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setFocusable(true);
+            row.setFocusableInTouchMode(true);
             row.setBackground(rowBg());
             row.setPadding(dp(8), dp(6), dp(12), dp(6));
             TextView num = text(14, MUTED, false);
@@ -863,6 +892,13 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
             row.setOnKeyListener((v, k, e) -> {
                 if (e.getAction() == KeyEvent.ACTION_DOWN && k == KeyEvent.KEYCODE_DPAD_LEFT) { focusCats(); return true; }
                 if (e.getAction() == KeyEvent.ACTION_DOWN && k == KeyEvent.KEYCODE_DPAD_RIGHT) return true;   // nothing focusable to the right
+                if (e.getAction() == KeyEvent.ACTION_DOWN && (k == KeyEvent.KEYCODE_DPAD_DOWN || k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_PAGE_DOWN || k == KeyEvent.KEYCODE_PAGE_UP || k == KeyEvent.KEYCODE_CHANNEL_UP || k == KeyEvent.KEYCODE_CHANNEL_DOWN)) {
+                    int step = (k == KeyEvent.KEYCODE_DPAD_DOWN) ? 1 : (k == KeyEvent.KEYCODE_DPAD_UP) ? -1
+                            : (k == KeyEvent.KEYCODE_PAGE_DOWN || k == KeyEvent.KEYCODE_CHANNEL_DOWN) ? 8 : -8;   // page / channel buttons jump 8
+                    int p = Math.max(0, Math.min(curList.size() - 1, h.getBindingAdapterPosition() + step));
+                    focusRow(chList, p);
+                    return true;
+                }
                 return false;
             });
         }
