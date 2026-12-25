@@ -423,6 +423,7 @@ body.tv .btn.alt,body.tv #search,body.tv #chInfo,body.tv .box,body.tv .ep{backgr
 body.tv #hero .hbg.blur,body.tv .dHero.blur::before{filter:none;opacity:.35}
 body.tv #hero .hbg{transition:none;transform:none}
 body.tv *,body.tv *::before,body.tv *::after{transition:none!important;animation:none!important}
+body.tv #pPop,body.tv #dPop{display:none!important}
 body.tv img{image-rendering:auto}
 body.tv .card .pos,body.tv .chc .tileArt,body.tv #hero .hart,body.tv #hero .hpost{box-shadow:none}
 </style>
@@ -1504,7 +1505,7 @@ ${isM3U() ? '' : `<div class="row"><span>Status</span><span>${esc(ui.status || '
     <div id="hideList" class="loading">Loading…</div>
   </div>
   <div class="box"><details class="help"><summary class="f">Remote control & keyboard keys</summary>
-    <p>Arrows move around. OK/Enter selects. Videos start in half screen so you can keep browsing; on wide screens it shrinks while you scroll and grows back when you stop. In full screen, Left or ☰ Channels opens the channel list beside the picture. ⧉ Pop out keeps the picture floating over other apps. ⛶ Full screen enlarges the picture; Back returns to half screen, and ✕ Close stops it. Back/Esc goes back. While watching live TV: Up/Down changes channel; on Android, press OK to bring up the bar, then use ⟲ and ⟳ to rewind or skip forward. While watching a movie: Left/Right skips 10 seconds, OK pauses.</p></details></div>`;
+    <p>Arrows move around. OK/Enter selects. Videos start in half screen so you can keep browsing; on wide screens it shrinks while you scroll and grows back when you stop. In full screen, Left or ☰ Channels opens the channel list beside the picture. ⧉ Pop out (phones, tablets and computers) keeps the picture floating over other apps. ⛶ Full screen enlarges the picture; Back returns to half screen, and ✕ Close stops it. Back/Esc goes back. While watching live TV: Up/Down changes channel; on Android, press OK to bring up the bar, then use ⟲ and ⟳ to rewind or skip forward. While watching a movie: Left/Right skips 10 seconds, OK pauses.</p></details></div>`;
   if($('#sExit')) $('#sExit').onclick = confirmExit;
   $('#sOut').onclick = () => { store.set('cfg', null); S.cfg = null; S.data = {}; S.m3u = null; showLogin(); };
   $('#sRefresh').onclick = async () => { if(FF) await FF.clear().catch(() => {}); S.data = {}; S.epg = {}; S.m3u = null; toast('Downloading fresh lists…'); go('live'); };
@@ -1764,7 +1765,7 @@ async function renderDockInfo(){
       ${live ? '<button class="btn alt f wideOnly" id="dSide">☰ Channels</button><button class="btn alt f" id="dPrev">▲ Prev</button><button class="btn alt f" id="dNext">▼ Next</button>' : ''}
       ${o.favKind ? `<button class="btn alt f" id="dFav">${fav ? '★' : '☆'} Favourite</button>` : ''}
       <button class="btn alt f" id="dAr">▣ Aspect</button><button class="btn alt f" id="dQ">HD Quality</button><button class="btn alt f" id="dSnd">♫ Sound</button>
-      ${NP || DESK ? '<button class="btn alt f" id="dPop">⧉ Pop out</button>' : ''}
+      ${(NP && !kbMode) || DESK ? '<button class="btn alt f" id="dPop">⧉ Pop out</button>' : ''}
       ${DESK && live ? `<button class="btn alt f" id="dRec">${recording && o.stream && recording.id === o.stream.stream_id ? '■ Stop recording' : '● Record'}</button>` : ''}
     </div><div id="dockEpg"></div>`;
   $('#dFull').onclick = () => goFull(true);

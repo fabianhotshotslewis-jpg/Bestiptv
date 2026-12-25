@@ -314,6 +314,24 @@ public class NativePlayerPlugin extends Plugin {
             }
             return true;
         }
+        if (sysUrl != null && !inPip) {   // TV's built-in player: the buttons come up on OK and go away by themselves
+            boolean barUp = bar != null && bar.getVisibility() == View.VISIBLE;
+            if (k == KeyEvent.KEYCODE_BACK || k == KeyEvent.KEYCODE_ESCAPE) {
+                if (down) { if (barUp) hideSysBar(); else setFull(false); }
+                return true;
+            }
+            if (!down) return barUp && bar.dispatchKeyEvent(e);
+            if (k == KeyEvent.KEYCODE_MENU) { showOptions(); return true; }
+            if (barUp) { showSysBar(); return false; }   // moving between / pressing the buttons
+            if (live && full) {
+                if (k == KeyEvent.KEYCODE_DPAD_LEFT) { notifyListeners("channels", new JSObject()); return true; }
+                if (k == KeyEvent.KEYCODE_DPAD_RIGHT) { showOptions(); return true; }
+                if (k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_CHANNEL_UP) { zap(-1); return true; }
+                if (k == KeyEvent.KEYCODE_DPAD_DOWN || k == KeyEvent.KEYCODE_CHANNEL_DOWN) { zap(1); return true; }
+            }
+            if (k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER) { if (full) showSysBar(); return true; }
+            return true;
+        }
         if (!down) return view.dispatchKeyEvent(e);
         if (k == KeyEvent.KEYCODE_MENU) { showOptions(); return true; }
         if (live && !view.isControllerFullyVisible()) {
@@ -954,6 +972,9 @@ public class NativePlayerPlugin extends Plugin {
         }
         View vs = view.getVideoSurfaceView();
         if (vs != null) vs.setVisibility(View.GONE);
+        view.setControllerAutoShow(false);
+        view.hideController();
+        hideSysBar();
         sysView.setVisibility(View.VISIBLE);
         android.view.Surface sf = sysView.getHolder().getSurface();
         if (sf != null && sf.isValid()) startSystem(); else pendingSys = true;
@@ -1039,7 +1060,7 @@ public class NativePlayerPlugin extends Plugin {
         pendingSys = false;
         releaseMp();
         if (sysView != null) sysView.setVisibility(View.GONE);
-        if (view != null) { View vs = view.getVideoSurfaceView(); if (vs != null) vs.setVisibility(View.VISIBLE); }
+        if (view != null) { View vs = view.getVideoSurfaceView(); if (vs != null) vs.setVisibility(View.VISIBLE); view.setControllerAutoShow(true); }
     }
 
     private void layoutSystemVideo() {
@@ -1331,11 +1352,31 @@ public class NativePlayerPlugin extends Plugin {
         bar.addView(b, lp);
     }
 
+    private final Runnable hideSysBarR = this::hideSysBar;
+    private void showSysBar() {
+        if (bar == null || !full || inPip) return;
+        updateBarButtons();
+        boolean was = bar.getVisibility() == View.VISIBLE;
+        bar.setVisibility(View.VISIBLE);
+        if (!was) for (int i = 0; i < bar.getChildCount(); i++) { View c = bar.getChildAt(i); if (c.getVisibility() == View.VISIBLE) { c.requestFocus(); break; } }
+        handler.removeCallbacks(hideSysBarR);
+        handler.postDelayed(hideSysBarR, 6000);
+    }
+    private void hideSysBar() {
+        handler.removeCallbacks(hideSysBarR);
+        if (bar != null) bar.setVisibility(View.GONE);
+    }
+    private void updateBarButtons() {
+        bar.getChildAt(0).setVisibility(live ? View.VISIBLE : View.GONE);
+        bar.getChildAt(4).setVisibility(isTv() ? View.GONE : View.VISIBLE);   // no pop-out window on a TV
+        if (bar.getChildCount() > 5) bar.getChildAt(5).setVisibility(shifting ? View.VISIBLE : View.GONE);
+    }
+
     private void updateBar(boolean controllerVisible) {
         if (bar == null) return;
+        if (sysUrl != null) return;   // the TV's player has its own show/hide
         bar.setVisibility(full && controllerVisible && !inPip ? View.VISIBLE : View.GONE);
-        bar.getChildAt(0).setVisibility(live ? View.VISIBLE : View.GONE);
-        if (bar.getChildCount() > 5) bar.getChildAt(5).setVisibility(shifting ? View.VISIBLE : View.GONE);
+        updateBarButtons();
     }
 
     private void showOptions() {
@@ -1344,8 +1385,14 @@ public class NativePlayerPlugin extends Plugin {
         String syncOpt = "Audio sync (" + syncLabel(audioSync) + ")";
         String[] opts = live ? (shifting ? new String[]{"Back to live", "Channels", syncOpt, "Aspect ratio", "Picture quality", "Sound", "Pop out", info} : new String[]{"Channels", eng, syncOpt, "Aspect ratio", "Picture quality", "Sound", "Pop out", info})
                 : new String[]{syncOpt, "Aspect ratio", "Picture quality", "Sound", "Pop out", info};
-        new AlertDialog.Builder(getActivity()).setTitle("Options").setItems(opts, (d, w) -> {
-            String o = opts[w];
+        if (isTv()) {
+            java.util.ArrayList<String> l = new java.util.ArrayList<>(java.util.Arrays.asList(opts));
+            l.remove("Pop out");
+            opts = l.toArray(new String[0]);
+        }
+        final String[] optsF = opts;
+        new AlertDialog.Builder(getActivity()).setTitle("Options").setItems(optsF, (d, w) -> {
+            String o = optsF[w];
             if (o.equals("Back to live")) goLive();
             else if (o.equals("Channels")) notifyListeners("channels", new JSObject());
             else if (o.startsWith("Aspect")) aspectDialog();
