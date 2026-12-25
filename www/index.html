@@ -1509,7 +1509,7 @@ ${isM3U() ? '' : `<div class="row"><span>Status</span><span>${esc(ui.status || '
     <div id="hideList" class="loading">Loading…</div>
   </div>
   <div class="box"><details class="help"><summary class="f">Remote control & keyboard keys</summary>
-    <p>Arrows move around. OK/Enter selects. Videos start in half screen so you can keep browsing; on wide screens it shrinks while you scroll and grows back when you stop. In full screen, Left or ☰ Channels opens the channel list beside the picture. ⧉ Pop out (phones, tablets and computers) keeps the picture floating over other apps. ⛶ Full screen enlarges the picture, and so does pressing OK again on the channel that's already playing; Back returns to half screen, and ✕ Close stops it. Back/Esc goes back. While watching live TV: Up/Down changes channel; on Android, press OK to bring up the bar, then use ⟲ and ⟳ to rewind or skip forward. While watching a movie: Left/Right skips 10 seconds, OK pauses.</p></details></div>`;
+    <p>Arrows move around. OK/Enter selects. Videos start in half screen so you can keep browsing; ⋯ Player options under the picture has full screen, channel up/down, favourite, aspect ratio, picture quality, sound and close; on wide screens it shrinks while you scroll and grows back when you stop. In full screen, Left or ☰ Channels opens the channel list beside the picture. ⧉ Pop out (phones, tablets and computers) keeps the picture floating over other apps. ⛶ Full screen enlarges the picture, and so does pressing OK again on the channel that's already playing; Back returns to half screen, and ✕ Close stops it. Back/Esc goes back. While watching live TV: Up/Down changes channel; on Android, press OK to bring up the bar, then use ⟲ and ⟳ to rewind or skip forward. While watching a movie: Left/Right skips 10 seconds, OK pauses.</p></details></div>`;
   if($('#sExit')) $('#sExit').onclick = confirmExit;
   $('#sOut').onclick = () => { store.set('cfg', null); S.cfg = null; S.data = {}; S.m3u = null; showLogin(); };
   $('#sRefresh').onclick = async () => { if(FF) await FF.clear().catch(() => {}); S.data = {}; S.epg = {}; S.m3u = null; toast('Downloading fresh lists…'); go('live'); };
@@ -1764,29 +1764,31 @@ function goFull(on){
   if(!on && document.fullscreenElement) document.exitFullscreen().catch(()=>{});
   layoutPlayer();
   if(on){ showOsd(); $('#pPlay').focus(); }
-  else { const b = $('#dFull'); if(b) b.focus(); }
+  else { const b = $('#dOpts'); if(b) b.focus(); }
 }
 async function renderDockInfo(){
   const D = $('#dockInfo'); if(!P){ D.innerHTML = ''; return; }
   const o = P, live = o.kind === 'live' && !o.catchup, fav = o.favKind && S.fav[o.favKind].includes(String(o.favId));
   D.innerHTML = `<div class="dt">${esc(o.title)}</div><div class="ds">${esc(o.sub || '')}</div>
-    <div id="dockBtns">
-      <button class="btn f" id="dFull">⛶ Full screen</button>
-      <button class="btn rec f" id="dClose">✕ Close</button>
-      ${live ? '<button class="btn alt f wideOnly" id="dSide">☰ Channels</button><button class="btn alt f" id="dPrev">▲ Prev</button><button class="btn alt f" id="dNext">▼ Next</button>' : ''}
-      ${o.favKind ? `<button class="btn alt f" id="dFav">${fav ? '★' : '☆'} Favourite</button>` : ''}
-      <button class="btn alt f" id="dAr">▣ Aspect</button><button class="btn alt f" id="dQ">HD Quality</button><button class="btn alt f" id="dSnd">♫ Sound</button>
-      ${(NP && !kbMode) || DESK ? '<button class="btn alt f" id="dPop">⧉ Pop out</button>' : ''}
-      ${DESK && live ? `<button class="btn alt f" id="dRec">${recording && o.stream && recording.id === o.stream.stream_id ? '■ Stop recording' : '● Record'}</button>` : ''}
-    </div><div id="dockEpg"></div>`;
-  $('#dFull').onclick = () => goFull(true);
-  $('#dClose').onclick = () => closePlayer();
-  if($('#dPrev')){ $('#dPrev').onclick = () => zap(-1); $('#dNext').onclick = () => zap(1); }
-  if($('#dSide')) $('#dSide').onclick = () => setSide(true);
-  if($('#dFav')) $('#dFav').onclick = () => { toggleFav(o.favKind, o.favId); renderDockInfo(); };
-  if($('#dRec')) $('#dRec').onclick = () => toggleRec().then(renderDockInfo);
-  $('#dAr').onclick = aspectMenu; $('#dQ').onclick = qualityMenu; $('#dSnd').onclick = soundMenu;
-  if($('#dPop')) $('#dPop').onclick = () => popOut(true);
+    <div id="dockBtns"><button class="btn alt f" id="dOpts">⋯ Player options</button></div><div id="dockEpg"></div>`;
+  // everything for the player sits in one menu, so the area under the picture stays clear
+  $('#dOpts').onclick = () => {
+    const rec = DESK && live ? (recording && o.stream && recording.id === o.stream.stream_id ? '■ Stop recording' : '● Record') : null;
+    const opts = [
+      {label: '⛶ Full screen', note: live ? 'or press OK again on the playing channel' : '', act: () => goFull(true)},
+      live && innerWidth > 760 ? {label: '☰ Channels', act: () => setSide(true)} : null,
+      live ? {label: '▲ Previous channel', act: () => zap(-1)} : null,
+      live ? {label: '▼ Next channel', act: () => zap(1)} : null,
+      o.favKind ? {label: fav ? '★ Remove from favourites' : '☆ Add to favourites', act: () => { toggleFav(o.favKind, o.favId); renderDockInfo(); }} : null,
+      {label: '▣ Aspect ratio', act: aspectMenu},
+      {label: 'HD Picture quality', act: qualityMenu},
+      {label: '♫ Sound', act: soundMenu},
+      (NP && !kbMode) || DESK ? {label: '⧉ Pop out', act: () => popOut(true)} : null,
+      rec ? {label: rec, act: () => toggleRec().then(renderDockInfo)} : null,
+      {label: '✕ Close player', act: () => closePlayer()},
+    ].filter(Boolean);
+    openMenu('Player options', opts, x => setTimeout(x.act, 0));
+  };
   if(live && o.stream){
     const list = await shortEpg(o.stream.stream_id, 8), t = nowTs();
     if(P !== o || !$('#dockEpg')) return;
