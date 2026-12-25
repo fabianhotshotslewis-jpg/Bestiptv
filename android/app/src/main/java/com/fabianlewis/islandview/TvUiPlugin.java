@@ -119,8 +119,18 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
         addAll(recent, call.getArray("recent"));
         addAll(hidden, call.getArray("hidden"));
         final JSObject prefs = call.getObject("prefs", new JSObject());
+        // if the app stopped while this screen was starting last time, fall back to the classic screen
+        final android.content.SharedPreferences sp = getContext().getSharedPreferences("iv", 0);
+        if (sp.getBoolean("tvuiStarting", false)) {
+            sp.edit().putBoolean("tvuiStarting", false).apply();
+            call.reject("The fast TV screen stopped last time, so the classic screen is used");
+            return;
+        }
+        sp.edit().putBoolean("tvuiStarting", true).commit();
+        ui.postDelayed(() -> sp.edit().putBoolean("tvuiStarting", false).apply(), 15000);
         getActivity().runOnUiThread(() -> {
-            build();
+            try { build(); }
+            catch (Exception e) { sp.edit().putBoolean("tvuiStarting", false).apply(); call.reject("Could not build the TV screen: " + e.getMessage()); return; }
             NativePlayerPlugin p = player();
             if (p != null) { p.host = this; p.hostApplyPrefs(prefs); }
             root.setVisibility(View.VISIBLE);
