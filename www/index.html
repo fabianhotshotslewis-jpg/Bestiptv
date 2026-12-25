@@ -918,12 +918,14 @@ function themeColours(){
   ['bg','panel','panel2','line','text','muted','accent','accent2','focus','good'].forEach(k => { const h = hex(cs.getPropertyValue('--' + k)); if(h) out[k] = h; });
   return out;
 }
-function showNativeTv(){
+function showNativeTv(start){
   if(P) closePlayer();
   S.view = 'live';
   document.querySelectorAll('.tab[data-v],#rail .ri').forEach(b => b.classList.toggle('on', b.dataset.v === 'live'));
   TVUI.show({cfg: {server: S.cfg.server, user: S.cfg.user, pass: S.cfg.pass}, format: S.prefs.format || 'ts', theme: themeColours(),
     catsName: listName('get_live_categories'), streamsName: listName('get_live_streams'),
+    vodName: listName('get_vod_streams'), seriesName: listName('get_series'), start: start === 'live' ? 'live' : 'home',
+    resume: Object.entries(S.resume).filter(([k, r]) => k.startsWith('vod:') && r.pos > 30 && r.pos < r.dur * 0.95).sort((a, b) => b[1].t - a[1].t).slice(0, 15).map(([k, r]) => ({id: k.slice(4), pos: Math.floor(r.pos), dur: Math.floor(r.dur)})),
     fav: S.fav.live, recent: S.recent || [], hidden: (S.hidden && S.hidden.live) || [],
     prefs: {aspect: S.prefs.aspect, sound: S.prefs.sound, bgPlay: S.prefs.bgPlay !== false, rewind: S.prefs.rewind || 0, matchRate: S.prefs.matchRate !== false, stats: !!S.prefs.stats, audioSync: S.prefs.audioSync || 0}
   }).catch(e => { S.prefs.nativeTv = false; savePrefs(); toast('Could not open the TV screen: ' + (e.message || e)); go('home'); });
@@ -931,11 +933,21 @@ function showNativeTv(){
 if(TVUI){
   TVUI.addListener('nav', d => { const to = d.to === 'search' ? 'search' : d.to; go(to); setTimeout(() => focusFirst($('#content')), 150); });
   TVUI.addListener('classic', () => { S.prefs.nativeTv = false; savePrefs(); go('live'); toast('Classic screen on. You can switch back in Settings > Playback > TV screens.'); });
+  // films and series picked on the TV Home screen open in the app's own screens
+  TVUI.addListener('openMovie', async d => {
+    go('movies');
+    if(d.play){ fullNext = true; openPlayer({url: vodUrl(d.id, d.ext), title: d.title, sub: '', kind: 'vod', key: 'vod:' + d.id, start: d.start || 0, favKind: 'vod', favId: d.id}); return; }
+    try{ const vod = await load('vod_streams', 'get_vod_streams'); const m = vod.find(x => String(x.stream_id) === String(d.id)); if(m) push(() => movieDetail(m)); }catch(e){}
+  });
+  TVUI.addListener('openSeries', async d => {
+    go('series');
+    try{ const ser = await load('series_list', 'get_series'); const x = ser.find(y => String(y.series_id) === String(d.id)); if(x) push(() => seriesDetail(x)); }catch(e){}
+  });
   TVUI.addListener('fav', d => { S.fav.live = (d.live || []).map(String); saveFav(); });
   TVUI.addListener('recent', d => { S.recent = (d.list || []).map(String); store.set('recent', S.recent); });
 }
 function go(v, opts){
-  if((v === 'live' || v === 'home') && nativeTvOn()){ showNativeTv(); return; }
+  if((v === 'live' || v === 'home') && nativeTvOn()){ showNativeTv(v); return; }
   S.view = v; S.stack = []; $('#search').value = '';
   document.body.classList.toggle('vhome', v === 'home');
   document.querySelectorAll('.tab[data-v],#rail .ri').forEach(b => b.classList.toggle('on', b.dataset.v === v));

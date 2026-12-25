@@ -117,6 +117,12 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
         addAll(fav, call.getArray("fav"));
         addAll(recent, call.getArray("recent"));
         addAll(hidden, call.getArray("hidden"));
+        vodName = call.getString("vodName", "");
+        seriesName = call.getString("seriesName", "");
+        startHome = "home".equals(call.getString("start", "home"));
+        resume.clear();
+        JSArray ra = call.getArray("resume");
+        if (ra != null) for (int i = 0; i < ra.length(); i++) { JSONObject o = ra.optJSONObject(i); if (o != null) resume.add(o); }
         final JSObject prefs = call.getObject("prefs", new JSObject());
         final JSObject theme = call.getObject("theme", null);
         // if the app stopped while this screen was starting last time, fall back to the classic screen
@@ -142,7 +148,8 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
             wv.setFocusable(false);
             wv.setFocusableInTouchMode(false);
             wv.setVisibility(View.INVISIBLE);   // nothing drawn behind = quicker
-            if (all.isEmpty()) loadData(false); else { refreshCats(); focusStart(); }
+            if (all.isEmpty()) loadData(false); else { refreshCats(); if (onHome) fillHome(); else focusStart(); }
+            if (startHome) showHome(); else showLive();
             call.resolve();
         });
     }
@@ -334,14 +341,14 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
         bn.setPadding(dp(8), 0, 0, 0);
         brand.addView(bn);
         rail.addView(brand);
-        String[][] items = {{"live", "▶   Live TV"}, {"guide", "▦   TV Guide"}, {"movies", "▣   Movies"}, {"series", "▤   Series"}, {"favs", "★   Favourites"}, {"search", "⌕   Search"}, {"settings", "≡   Settings"}};
+        String[][] items = {{"home", "⌂   Home"}, {"live", "▶   Live TV"}, {"guide", "▦   TV Guide"}, {"movies", "▣   Movies"}, {"series", "▤   Series"}, {"favs", "★   Favourites"}, {"search", "⌕   Search"}, {"settings", "≡   Settings"}};
         for (String[] it : items) {
             TextView t = text(15, TEXT, true);
             t.setText(it[1]);
             t.setFocusable(false);
             t.setPadding(dp(12), dp(11), dp(12), dp(11));
             final String to = it[0];
-            t.setOnClickListener(v -> { if (to.equals("live")) focusChannels(); else nav(to); });
+            t.setOnClickListener(v -> { if (to.equals("live")) showLive(); else if (to.equals("home")) showHome(); else nav(to); });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
             lp.bottomMargin = dp(4);
             rail.addView(t, lp);
@@ -358,7 +365,10 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
         LinearLayout lists = new LinearLayout(a);
         lists.setOrientation(LinearLayout.HORIZONTAL);
         body.addView(lists, new LinearLayout.LayoutParams(-1, 0, 1));
-        row.addView(body, new LinearLayout.LayoutParams(0, -1, 1));
+        liveArea = new LinearLayout(a);
+        liveArea.setOrientation(LinearLayout.HORIZONTAL);
+        row.addView(liveArea, new LinearLayout.LayoutParams(0, -1, 1));
+        liveArea.addView(body, new LinearLayout.LayoutParams(0, -1, 1));
 
         // categories
         LinearLayout catCol = panel(a);
@@ -447,7 +457,8 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
         right.addView(infoNext);
         LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(dp(370), -1);
         rlp.setMargins(dp(10), dp(16), dp(16), dp(16));
-        row.addView(right, rlp);
+        liveArea.addView(right, rlp);
+        buildHome(a, row);
         showInfoBlank();
 
         ViewGroup content = a.findViewById(android.R.id.content);
@@ -638,8 +649,8 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
                 ui.post(() -> {
                     status.setVisibility(View.VISIBLE);
                     status.setText("Couldn't load the channels (" + (e.getMessage() == null ? "no connection" : e.getMessage()) + ").\nPress OK on Live TV to try again.");
-                    rail.getChildAt(1).setOnClickListener(v -> loadData(true));
-                    col = 0; railSel = 1; redrawRail();
+                    rail.getChildAt(RAIL_LIVE).setOnClickListener(v -> loadData(true));
+                    showLive(); col = 0; railSel = RAIL_LIVE; redrawRail();
                 });
             }
         });
@@ -671,9 +682,9 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
         for (Ch ch : s) { all.add(ch); byId.put(ch.id, ch); Integer n = counts.get(ch.cat); counts.put(ch.cat, n == null ? 1 : n + 1); }
         for (Cat x : c) { Integer n = counts.get(x.id); x.count = n == null ? 0 : n; cats.add(x); }
         status.setVisibility(View.GONE);
-        rail.getChildAt(1).setOnClickListener(v -> focusChannels());
+        rail.getChildAt(RAIL_LIVE).setOnClickListener(v -> showLive());
         refreshCats();
-        focusStart();
+        if (onHome) fillHome(); else focusStart();
     }
 
     private final ArrayList<Cat> catRows = new ArrayList<>();
@@ -765,7 +776,8 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
     // Some TVs never hand focus to native rows, so this screen keeps its own "where am I" and
     // draws the yellow highlight itself.
     private int col = 2;          // 0 menu, 1 categories, 2 channels
-    private int railSel = 1, catSel = 0, chSel = 0;
+    private int railSel = 2, catSel = 0, chSel = 0;
+    static final int RAIL_HOME = 1, RAIL_LIVE = 2;
     private long okDownAt = 0;
     private boolean okLong = false;
     private final Runnable okLongR = () -> { okLong = true; selectLong(); };
@@ -791,14 +803,15 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
             case KeyEvent.KEYCODE_DPAD_DOWN: move(1); return true;
             case KeyEvent.KEYCODE_PAGE_UP: case KeyEvent.KEYCODE_CHANNEL_UP: move(-8); return true;
             case KeyEvent.KEYCODE_PAGE_DOWN: case KeyEvent.KEYCODE_CHANNEL_DOWN: move(8); return true;
-            case KeyEvent.KEYCODE_DPAD_LEFT: setCol(col - 1); return true;
-            case KeyEvent.KEYCODE_DPAD_RIGHT: setCol(col + 1); return true;
+            case KeyEvent.KEYCODE_DPAD_LEFT: if (onHome && col != 0) { if (!homeMove(0, -1)) { col = 0; railSel = RAIL_HOME; redrawRail(); redrawHome(); } } else setCol(col - 1); return true;
+            case KeyEvent.KEYCODE_DPAD_RIGHT: if (onHome) { if (col == 0) { col = 2; redrawRail(); redrawHome(); } else homeMove(0, 1); } else setCol(col + 1); return true;
             case KeyEvent.KEYCODE_MENU: selectLong(); return true;
         }
         return false;
     }
 
     private void setCol(int c) {
+        if (onHome) return;
         c = Math.max(0, Math.min(2, c));
         if (c == 2 && curList.isEmpty()) c = col == 2 ? 2 : 1;
         if (c == col) return;
@@ -811,6 +824,7 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
 
     private void move(int d) {
         if (col == 0) { railSel = Math.max(1, Math.min(rail.getChildCount() - 1, railSel + (d > 0 ? 1 : -1))); redrawRail(); return; }
+        if (onHome) { homeMove(d, 0); return; }
         if (col == 1) {
             int old = catSel;
             catSel = Math.max(0, Math.min(catRows.size() - 1, catSel + d));
@@ -828,11 +842,12 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
 
     private void selectOk() {
         if (col == 0) { View v = rail.getChildAt(railSel); if (v != null) v.performClick(); return; }
+        if (onHome) { homeOk(); return; }
         if (col == 1) { ui.removeCallbacks(catSwitch); if (catSel < catRows.size()) showCat(catRows.get(catSel).id, false); setCol(2); return; }
         play(chSel);
     }
 
-    private void selectLong() { if (col == 2) longPress(chSel); }
+    private void selectLong() { if (!onHome && col == 2) longPress(chSel); }
 
     /** Keep the highlighted row in the middle part of the list. */
     private void keepVisible(RecyclerView rv, int pos) {
@@ -848,7 +863,7 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
     private void redrawRail() {
         for (int i = 1; i < rail.getChildCount(); i++) {
             TextView t = (TextView) rail.getChildAt(i);
-            boolean on = col == 0 && i == railSel, here = i == 1;
+            boolean on = col == 0 && i == railSel, here = i == (onHome ? RAIL_HOME : RAIL_LIVE);
             t.setBackground(on ? ring(dp(10)) : here ? round(blend(TEXT, BG, 0.10f), dp(10)) : new ColorDrawable(Color.TRANSPARENT));
             t.setTextColor(here ? ACCENT : TEXT);
         }
@@ -863,6 +878,477 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
     }
 
 
+
+
+    // ======================= Home (like the classic Home screen) =======================
+    static class Vod { String id, name, icon, ext, cat; long added; }
+    static class Ser { String id, name, cover; long mod; }
+    static class Hero { String tag, title, desc, img, logo; boolean live; Ch ch; Vod vod; long start; }
+    static class Tile { int kind; Ch ch; Vod vod; Ser ser; long pos, dur; }   // kind 0 channel, 1 film, 2 series
+
+    private String vodName = "", seriesName = "";
+    private boolean startHome = true, onHome = false;
+    private final ArrayList<JSONObject> resume = new ArrayList<>();
+    private LinearLayout liveArea;
+    private android.widget.ScrollView homeArea;
+    private LinearLayout homeCol;
+    private FrameLayout heroBox;
+    private ImageView heroImg, heroLogo;
+    private TextView heroTag, heroTitle, heroDesc, heroPlay, heroMore, heroDots;
+    private final ArrayList<Hero> heroes = new ArrayList<>();
+    private int heroIdx = 0;
+    private final ArrayList<String> rowTitles = new ArrayList<>();
+    private final ArrayList<ArrayList<Tile>> rows = new ArrayList<>();
+    private final ArrayList<RecyclerView> rowViews = new ArrayList<>();
+    private final ArrayList<View> rowBlocks = new ArrayList<>();
+    private int hRow = 0, hItem = 0;           // hRow 0 = banner buttons (hItem 0 Play, 1 More)
+    private final int[] rowPos = new int[8];
+    private boolean homeFilled = false, vodLoading = false;
+    private final Runnable heroNext = new Runnable() { @Override public void run() { if (onHome && !heroes.isEmpty() && !(col != 0 && hRow == 0)) { heroIdx = (heroIdx + 1) % heroes.size(); drawHero(); } ui.postDelayed(this, 9000); } };
+
+    private void buildHome(android.app.Activity a, LinearLayout row) {
+        homeArea = new android.widget.ScrollView(a);
+        homeArea.setVerticalScrollBarEnabled(false);
+        homeArea.setFocusable(false);
+        homeCol = new LinearLayout(a);
+        homeCol.setOrientation(LinearLayout.VERTICAL);
+        homeCol.setPadding(dp(18), dp(16), dp(18), dp(24));
+        homeArea.addView(homeCol, new FrameLayout.LayoutParams(-1, -2));
+        row.addView(homeArea, new LinearLayout.LayoutParams(0, -1, 1));
+        homeArea.setVisibility(View.GONE);
+
+        heroBox = new FrameLayout(a);
+        heroBox.setBackground(round(blend(0xFFFFFFFF, BG, 0.05f), dp(18)));
+        heroBox.setClipToOutline(true);
+        heroImg = new ImageView(a);
+        heroImg.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        heroBox.addView(heroImg, new FrameLayout.LayoutParams(-1, -1));
+        View shade = new View(a);
+        shade.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[]{0xF0000000 & 0xFF000000 | (BG & 0xFFFFFF), 0xB0000000 | (BG & 0xFFFFFF), 0x00000000}));
+        heroBox.addView(shade, new FrameLayout.LayoutParams(-1, -1));
+        View shade2 = new View(a);
+        shade2.setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, new int[]{0xC0000000 | (BG & 0xFFFFFF), 0x00000000}));
+        heroBox.addView(shade2, new FrameLayout.LayoutParams(-1, dp(120), Gravity.BOTTOM));
+        heroLogo = new ImageView(a);
+        heroLogo.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        heroLogo.setPadding(dp(18), dp(18), dp(18), dp(18));
+        GradientDrawable lb = round(blend(0xFFFFFFFF, BG, 0.08f), dp(16)); lb.setStroke(dp(1), blend(LINE, BG, 0.7f));
+        heroLogo.setBackground(lb);
+        FrameLayout.LayoutParams llp = new FrameLayout.LayoutParams(dp(220), dp(130), Gravity.END | Gravity.CENTER_VERTICAL);
+        llp.rightMargin = dp(40);
+        heroBox.addView(heroLogo, llp);
+        LinearLayout ht = new LinearLayout(a);
+        ht.setOrientation(LinearLayout.VERTICAL);
+        ht.setGravity(Gravity.BOTTOM);
+        ht.setPadding(dp(28), dp(20), dp(300), dp(24));
+        heroTag = text(12, ACCENT2, true); heroTag.setLetterSpacing(0.08f);
+        ht.addView(heroTag);
+        heroTitle = text(30, 0xFFFFFFFF, true); heroTitle.setPadding(0, dp(4), 0, dp(6));
+        ht.addView(heroTitle);
+        heroDesc = text(14, 0xFFE6EBF2, false); heroDesc.setSingleLine(false); heroDesc.setMaxLines(3);
+        ht.addView(heroDesc);
+        LinearLayout btns = new LinearLayout(a);
+        btns.setOrientation(LinearLayout.HORIZONTAL);
+        btns.setPadding(0, dp(14), 0, 0);
+        heroPlay = text(15, 0xFF111A2B, true); heroPlay.setPadding(dp(20), dp(9), dp(20), dp(9));
+        heroMore = text(15, 0xFFFFFFFF, true); heroMore.setPadding(dp(18), dp(9), dp(18), dp(9));
+        btns.addView(heroPlay);
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(-2, -2); mlp.leftMargin = dp(12);
+        btns.addView(heroMore, mlp);
+        ht.addView(btns);
+        heroBox.addView(ht, new FrameLayout.LayoutParams(-1, -1));
+        heroDots = text(16, 0xCCFFFFFF, true);
+        FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(-2, -2, Gravity.END | Gravity.BOTTOM);
+        dlp.setMargins(0, 0, dp(22), dp(16));
+        heroBox.addView(heroDots, dlp);
+        homeCol.addView(heroBox, new LinearLayout.LayoutParams(-1, dp(300)));
+    }
+
+    private void showHome() {
+        NativePlayerPlugin p = player();
+        if (p != null && p.hostIsOpen() && !p.hostIsFull()) p.hostClose();   // the preview lives on Live TV
+        onHome = true;
+        liveArea.setVisibility(View.GONE);
+        homeArea.setVisibility(View.VISIBLE);
+        col = 2; hRow = 0; hItem = 0;
+        if (!homeFilled && !all.isEmpty()) fillHome();
+        redrawRail(); redrawHome();
+        homeArea.scrollTo(0, 0);
+        ui.removeCallbacks(heroNext); ui.postDelayed(heroNext, 9000);
+    }
+
+    private void showLive() {
+        onHome = false;
+        ui.removeCallbacks(heroNext);
+        homeArea.setVisibility(View.GONE);
+        liveArea.setVisibility(View.VISIBLE);
+        redrawRail();
+        focusChannels();
+    }
+
+    private void fillHome() {
+        homeFilled = true;
+        // remove old rows
+        for (View v : rowBlocks) homeCol.removeView(v);
+        rowBlocks.clear(); rowViews.clear(); rows.clear(); rowTitles.clear();
+        // channels: recently watched, then favourites
+        ArrayList<Tile> chs = new ArrayList<>();
+        LinkedHashSet<String> ids = new LinkedHashSet<>(recent); ids.addAll(fav);
+        for (String id : ids) { Ch c = byId.get(id); if (c != null) { Tile t = new Tile(); t.kind = 0; t.ch = c; chs.add(t); } if (chs.size() >= 20) break; }
+        if (chs.isEmpty()) for (int i = 0; i < Math.min(20, all.size()); i++) { Tile t = new Tile(); t.kind = 0; t.ch = all.get(i); chs.add(t); }
+        addRow(recent.isEmpty() && fav.isEmpty() ? "Live now" : "Live now on your channels", chs);
+        if (!fav.isEmpty()) {
+            ArrayList<Tile> fl = new ArrayList<>();
+            for (String id : fav) { Ch c = byId.get(id); if (c != null) { Tile t = new Tile(); t.kind = 0; t.ch = c; fl.add(t); } }
+            if (!fl.isEmpty()) addRow("Favourite channels", fl);
+        }
+        // banner: latest channel first
+        heroes.clear();
+        if (!chs.isEmpty()) { Hero h = new Hero(); h.live = true; h.ch = chs.get(0).ch; h.tag = "LIVE NOW · " + h.ch.name; h.title = h.ch.name; h.desc = ""; h.logo = h.ch.icon; heroes.add(h); askGuide(h.ch.id); }
+        heroIdx = 0;
+        drawHero();
+        redrawHome();
+        loadVodRows();
+    }
+
+    private void addRow(String title, ArrayList<Tile> tiles) {
+        android.app.Activity a = getActivity();
+        LinearLayout block = new LinearLayout(a);
+        block.setOrientation(LinearLayout.VERTICAL);
+        TextView t = text(19, TEXT, true);
+        t.setText(title);
+        t.setPadding(dp(4), dp(20), 0, dp(10));
+        block.addView(t);
+        final int idx = rows.size();
+        RecyclerView rv = new RecyclerView(a);
+        rv.setLayoutManager(new LinearLayoutManager(a, LinearLayoutManager.HORIZONTAL, false));
+        rv.setItemAnimator(null);
+        rv.setFocusable(false);
+        rv.setClipToPadding(false);
+        rv.setPadding(dp(2), dp(4), dp(40), dp(4));
+        rv.setAdapter(new TileAdapter(idx));
+        block.addView(rv, new LinearLayout.LayoutParams(-1, -2));
+        homeCol.addView(block);
+        rows.add(tiles); rowTitles.add(title); rowViews.add(rv); rowBlocks.add(block);
+        if (idx < rowPos.length) rowPos[idx] = 0;
+    }
+
+    private void drawHero() {
+        if (heroBox == null) return;
+        if (heroes.isEmpty()) { heroBox.setVisibility(View.GONE); return; }
+        heroBox.setVisibility(View.VISIBLE);
+        Hero h = heroes.get(Math.min(heroIdx, heroes.size() - 1));
+        heroTag.setText(h.tag);
+        if (h.live) {
+            Epg g = guide.get(h.ch.id);
+            heroTitle.setText(g != null && !g.now.isEmpty() ? g.now : h.ch.name);
+            heroDesc.setText(g != null && !g.now.isEmpty() ? hm(g.a) + "–" + hm(g.b) + "   " + g.desc : "");
+            heroImg.setImageDrawable(null);
+            heroLogo.setVisibility(View.VISIBLE);
+            if (h.logo != null && h.logo.startsWith("http")) Glide.with(heroLogo).load(h.logo).fitCenter().into(heroLogo); else heroLogo.setImageDrawable(null);
+            heroPlay.setText("▶  Watch live");
+            heroMore.setText(fav.contains(h.ch.id) ? "★  Favourite" : "☆  Add to favourites");
+        } else {
+            heroTitle.setText(h.title);
+            heroDesc.setText(h.desc);
+            heroLogo.setVisibility(View.GONE);
+            if (h.img != null && h.img.startsWith("http")) Glide.with(heroImg).load(h.img).centerCrop().into(heroImg); else heroImg.setImageDrawable(null);
+            heroPlay.setText(h.start > 0 ? "▶  Resume" : "▶  Play");
+            heroMore.setText("ⓘ  More info");
+        }
+        StringBuilder d = new StringBuilder();
+        for (int i = 0; i < heroes.size(); i++) d.append(i == heroIdx ? "━ " : "• ");
+        heroDots.setText(d.toString().trim());
+        paintHeroButtons();
+    }
+
+    private void paintHeroButtons() {
+        boolean on = onHome && col != 0 && hRow == 0;
+        GradientDrawable play = round(0xFFFFFFFF, dp(22));
+        if (on && hItem == 0) play.setStroke(dp(3), FOCUS == 0xFFFFFFFF ? ACCENT : FOCUS);
+        heroPlay.setBackground(play);
+        GradientDrawable more = round(0x66FFFFFF & 0x66FFFFFF | 0x00000000, dp(22));
+        more.setColor(blend(0xFFFFFFFF, BG, 0.22f));
+        if (on && hItem == 1) more.setStroke(dp(3), FOCUS);
+        heroMore.setBackground(more);
+    }
+
+    private void redrawHome() {
+        if (homeCol == null) return;
+        paintHeroButtons();
+        for (RecyclerView rv : rowViews) if (rv.getAdapter() != null) rv.getAdapter().notifyDataSetChanged();
+    }
+
+    /** Move on Home: dr rows (up/down), di items (left/right). Returns false when there's nothing to the left. */
+    private boolean homeMove(int dr, int di) {
+        int nRows = rows.size();
+        if (nRows == 0 && heroes.isEmpty()) return di >= 0;
+        if (dr != 0) {
+            int r = Math.max(heroes.isEmpty() ? 1 : 0, Math.min(nRows, hRow + (dr > 0 ? 1 : -1)));
+            if (r == hRow) return true;
+            if (hRow > 0 && hRow - 1 < rowPos.length) rowPos[hRow - 1] = hItem;
+            hRow = r;
+            hItem = hRow == 0 ? 0 : (hRow - 1 < rowPos.length ? rowPos[hRow - 1] : 0);
+            redrawHome();
+            if (hRow == 0) homeArea.scrollTo(0, 0);
+            else { View b = rowBlocks.get(hRow - 1); homeArea.scrollTo(0, Math.max(0, b.getTop() - dp(40))); }
+            return true;
+        }
+        if (hRow == 0) {
+            int i = hItem + di;
+            if (i < 0) return false;
+            hItem = Math.min(1, i);
+            paintHeroButtons();
+            return true;
+        }
+        ArrayList<Tile> l = rows.get(hRow - 1);
+        int i = hItem + di;
+        if (i < 0) return false;
+        if (i >= l.size()) return true;
+        int old = hItem;
+        hItem = i;
+        RecyclerView rv = rowViews.get(hRow - 1);
+        rv.getAdapter().notifyItemChanged(old);
+        rv.getAdapter().notifyItemChanged(hItem);
+        ((LinearLayoutManager) rv.getLayoutManager()).scrollToPositionWithOffset(hItem, dp(Math.min(hItem, 1) * 60));
+        return true;
+    }
+
+    private void homeOk() {
+        if (hRow > rows.size() || (hRow > 0 && hItem >= rows.get(hRow - 1).size())) return;
+        if (hRow == 0) {
+            if (heroes.isEmpty()) return;
+            Hero h = heroes.get(heroIdx);
+            if (h.live) {
+                if (hItem == 0) playChannelFromHome(h.ch);
+                else { toggleFav(h.ch); drawHero(); }
+            } else if (h.vod != null) {
+                if (hItem == 0) openFilm(h.vod, true, h.start); else openFilm(h.vod, false, 0);
+            }
+            return;
+        }
+        Tile t = rows.get(hRow - 1).get(hItem);
+        if (t.kind == 0) playChannelFromHome(t.ch);
+        else if (t.kind == 1) openFilm(t.vod, t.pos > 0, t.pos);
+        else { leave(); JSObject d = new JSObject(); d.put("id", t.ser.id); notifyListeners("openSeries", d); }
+    }
+
+    /** A channel picked on Home: Live TV opens on its category and plays it in the preview. */
+    private void playChannelFromHome(Ch c) {
+        String cat = recent.contains(c.id) ? "__rec" : fav.contains(c.id) ? "__fav" : c.cat;
+        showLive();
+        showCat(cat, false);
+        int pos = -1;
+        for (int i = 0; i < curList.size(); i++) if (curList.get(i).id.equals(c.id)) { pos = i; break; }
+        if (pos < 0) return;
+        chSel = pos; col = 2;
+        redrawSelection();
+        final int fp = pos;
+        ui.postDelayed(() -> play(fp), 120);   // once the preview area has its place
+    }
+
+    private void openFilm(Vod v, boolean play, long start) {
+        leave();
+        JSObject d = new JSObject();
+        d.put("id", v.id); d.put("ext", v.ext == null ? "mp4" : v.ext); d.put("title", v.name); d.put("play", play); d.put("start", start);
+        notifyListeners("openMovie", d);
+    }
+
+    // ---------- film and series lists for Home ----------
+    private void parseVod(File f, List<Vod> out) throws Exception {
+        try (JsonReader r = new JsonReader(new InputStreamReader(new FileInputStream(f), "UTF-8"))) {
+            if (r.peek() != JsonToken.BEGIN_ARRAY) { r.skipValue(); return; }
+            r.beginArray();
+            while (r.hasNext()) {
+                Vod v = new Vod();
+                r.beginObject();
+                while (r.hasNext()) {
+                    String k = r.nextName();
+                    switch (k) {
+                        case "stream_id": v.id = str(r); break;
+                        case "name": v.name = str(r); break;
+                        case "stream_icon": v.icon = str(r); break;
+                        case "container_extension": v.ext = str(r); break;
+                        case "added": try { v.added = Long.parseLong(str(r)); } catch (Exception e) { v.added = 0; } break;
+                        default: r.skipValue();
+                    }
+                }
+                r.endObject();
+                if (v.id != null && !v.id.isEmpty()) { if (v.name == null) v.name = ""; out.add(v); }
+            }
+            r.endArray();
+        }
+    }
+
+    private void parseSeries(File f, List<Ser> out) throws Exception {
+        try (JsonReader r = new JsonReader(new InputStreamReader(new FileInputStream(f), "UTF-8"))) {
+            if (r.peek() != JsonToken.BEGIN_ARRAY) { r.skipValue(); return; }
+            r.beginArray();
+            while (r.hasNext()) {
+                Ser v = new Ser();
+                r.beginObject();
+                while (r.hasNext()) {
+                    String k = r.nextName();
+                    switch (k) {
+                        case "series_id": v.id = str(r); break;
+                        case "name": v.name = str(r); break;
+                        case "cover": v.cover = str(r); break;
+                        case "last_modified": try { v.mod = Long.parseLong(str(r)); } catch (Exception e) { v.mod = 0; } break;
+                        default: r.skipValue();
+                    }
+                }
+                r.endObject();
+                if (v.id != null && !v.id.isEmpty()) { if (v.name == null) v.name = ""; out.add(v); }
+            }
+            r.endArray();
+        }
+    }
+
+    private File fresh(String name, String action) throws Exception {
+        File f = listFile(name.isEmpty() ? "tv_" + action + ".json" : name);
+        if (!f.exists() || f.length() < 3 || System.currentTimeMillis() - f.lastModified() > 7L * 24 * 3600e3) download(apiUrl(action), f);
+        return f;
+    }
+
+    private void loadVodRows() {
+        if (vodLoading) return;
+        vodLoading = true;
+        io.execute(() -> {
+            ArrayList<Vod> vod = new ArrayList<>(); ArrayList<Ser> ser = new ArrayList<>();
+            try { parseVod(fresh(vodName, "get_vod_streams"), vod); } catch (Exception ignored) { }
+            try { parseSeries(fresh(seriesName, "get_series"), ser); } catch (Exception ignored) { }
+            HashMap<String, Vod> vById = new HashMap<>();
+            for (Vod v : vod) vById.put(v.id, v);
+            // continue watching (from the app's saved positions)
+            ArrayList<Tile> cont = new ArrayList<>();
+            for (JSONObject o : resume) {
+                Vod v = vById.get(o.optString("id"));
+                if (v == null) continue;
+                Tile t = new Tile(); t.kind = 1; t.vod = v; t.pos = o.optLong("pos"); t.dur = o.optLong("dur");
+                cont.add(t);
+                if (cont.size() >= 15) break;
+            }
+            ArrayList<Vod> newest = new ArrayList<>(vod);
+            java.util.Collections.sort(newest, (x, y) -> Long.compare(y.added, x.added));
+            ArrayList<Tile> nv = new ArrayList<>();
+            for (int i = 0; i < Math.min(24, newest.size()); i++) { Tile t = new Tile(); t.kind = 1; t.vod = newest.get(i); nv.add(t); }
+            ArrayList<Ser> ns = new ArrayList<>(ser);
+            java.util.Collections.sort(ns, (x, y) -> Long.compare(y.mod, x.mod));
+            ArrayList<Tile> sv = new ArrayList<>();
+            for (int i = 0; i < Math.min(24, ns.size()); i++) { Tile t = new Tile(); t.kind = 2; t.ser = ns.get(i); sv.add(t); }
+            // banner: a few films with their big pictures
+            ArrayList<Hero> hs = new ArrayList<>();
+            ArrayList<Vod> feat = new ArrayList<>();
+            if (!cont.isEmpty()) feat.add(cont.get(0).vod);
+            for (Tile t : nv) { if (feat.size() >= 4) break; if (!feat.contains(t.vod)) feat.add(t.vod); }
+            for (Vod v : feat) {
+                Hero h = new Hero(); h.vod = v; h.title = v.name; h.img = v.icon; h.desc = "";
+                boolean isCont = !cont.isEmpty() && cont.get(0).vod == v;
+                h.tag = isCont ? "CONTINUE WATCHING" : "NEW MOVIE";
+                if (isCont) h.start = cont.get(0).pos;
+                try {
+                    HttpURLConnection c = (HttpURLConnection) new URL(apiUrl("get_vod_info") + "&vod_id=" + v.id).openConnection();
+                    c.setConnectTimeout(6000); c.setReadTimeout(8000);
+                    c.setRequestProperty("User-Agent", "IslandView/1.0 (Linux; Android)");
+                    StringBuilder sb = new StringBuilder();
+                    try (InputStreamReader rr = new InputStreamReader(c.getInputStream(), "UTF-8")) { char[] b = new char[8192]; int n; while ((n = rr.read(b)) > 0) sb.append(b, 0, n); }
+                    JSONObject info = new JSONObject(sb.toString()).optJSONObject("info");
+                    if (info != null) {
+                        Object bd = info.opt("backdrop_path");
+                        String bdu = bd instanceof JSONArray ? ((JSONArray) bd).optString(0, "") : bd instanceof String ? (String) bd : "";
+                        if (bdu.startsWith("http")) h.img = bdu; else if (info.optString("movie_image").startsWith("http")) h.img = info.optString("movie_image");
+                        h.desc = info.optString("plot", info.optString("description", ""));
+                        String genre = info.optString("genre", "");
+                        if (!genre.isEmpty() && !isCont) h.tag = "NEW MOVIE · " + genre.toUpperCase();
+                    }
+                } catch (Exception ignored) { }
+                hs.add(h);
+            }
+            ui.post(() -> {
+                vodLoading = false;
+                if (!cont.isEmpty()) addRow("Continue watching", cont);
+                if (!nv.isEmpty()) addRow("New movies", nv);
+                if (!sv.isEmpty()) addRow("New episodes", sv);
+                heroes.addAll(hs);
+                drawHero();
+                redrawHome();
+            });
+        });
+    }
+
+    class TileAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
+        final int row;
+        TileAdapter(int r) { row = r; }
+
+        @Override public int getItemViewType(int pos) { return rows.get(row).get(pos).kind == 0 ? 0 : 1; }
+
+        @NonNull @Override public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int type) {
+            android.app.Activity a = getActivity();
+            LinearLayout col = new LinearLayout(a);
+            col.setOrientation(LinearLayout.VERTICAL);
+            int w = type == 0 ? dp(210) : dp(132);
+            FrameLayout art = new FrameLayout(a);
+            art.setClipToOutline(true);
+            ImageView img = new ImageView(a);
+            img.setScaleType(type == 0 ? ImageView.ScaleType.FIT_CENTER : ImageView.ScaleType.CENTER_CROP);
+            if (type == 0) img.setPadding(dp(34), dp(22), dp(34), dp(22));
+            art.addView(img, new FrameLayout.LayoutParams(-1, -1));
+            if (type == 0) {
+                TextView live = text(10, 0xFFFFFFFF, true);
+                live.setText("LIVE");
+                live.setBackground(round(0xFFE53935, dp(5)));
+                live.setPadding(dp(6), dp(1), dp(6), dp(1));
+                FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
+                lp.setMargins(dp(8), dp(8), 0, 0);
+                art.addView(live, lp);
+            }
+            col.addView(art, new LinearLayout.LayoutParams(w, type == 0 ? dp(118) : dp(198)));
+            TextView name = text(14, TEXT, true);
+            name.setPadding(dp(2), dp(8), 0, 0);
+            col.addView(name, new LinearLayout.LayoutParams(w, -2));
+            TextView sub = text(12, MUTED, false);
+            sub.setPadding(dp(2), dp(1), 0, dp(4));
+            col.addView(sub, new LinearLayout.LayoutParams(w, -2));
+            LinearLayout bar = bar(a);
+            col.addView(bar, new LinearLayout.LayoutParams(w, dp(3)));
+            RecyclerView.LayoutParams rlp = new RecyclerView.LayoutParams(-2, -2);
+            rlp.rightMargin = dp(16);
+            col.setLayoutParams(rlp);
+            return new RecyclerView.ViewHolder(col) { };
+        }
+
+        @Override public void onBindViewHolder(@NonNull RecyclerView.ViewHolder h, int pos) {
+            Tile t = rows.get(row).get(pos);
+            LinearLayout c = (LinearLayout) h.itemView;
+            FrameLayout art = (FrameLayout) c.getChildAt(0);
+            ImageView img = (ImageView) art.getChildAt(0);
+            TextView name = (TextView) c.getChildAt(1), sub = (TextView) c.getChildAt(2);
+            LinearLayout bar = (LinearLayout) c.getChildAt(3);
+            boolean hl = onHome && col != 0 && hRow == row + 1 && hItem == pos;
+            GradientDrawable bg = round(blend(0xFF000000, BG, 0.45f), dp(12));
+            if (hl) bg.setStroke(dp(3), FOCUS);
+            art.setBackground(bg);
+            art.setForeground(hl ? ring(dp(12)) : null);
+            if (hl) { GradientDrawable fg = new GradientDrawable(); fg.setCornerRadius(dp(12)); fg.setStroke(dp(3), FOCUS); fg.setColor(Color.TRANSPARENT); art.setForeground(fg); }
+            String url = t.kind == 0 ? t.ch.icon : t.kind == 1 ? t.vod.icon : t.ser.cover;
+            if (url != null && url.startsWith("http")) Glide.with(img).load(url).into(img); else { Glide.with(img).clear(img); img.setImageDrawable(null); }
+            bar.setVisibility(View.INVISIBLE);
+            if (t.kind == 0) {
+                name.setText(t.ch.name);
+                Epg g = guide.get(t.ch.id);
+                if (g != null && !g.now.isEmpty()) { sub.setText(g.now); bar.setVisibility(View.VISIBLE); setBar(bar, pct(g), ACCENT); }
+                else { sub.setText(""); if (g == null) askGuide(t.ch.id); }
+            } else if (t.kind == 1) {
+                name.setText(t.vod.name);
+                sub.setText("");
+                if (t.dur > 0) { bar.setVisibility(View.VISIBLE); setBar(bar, (int) (100 * t.pos / t.dur), ACCENT); }
+            } else { name.setText(t.ser.name); sub.setText(""); }
+            name.setTextColor(hl ? FOCUS == 0xFFFFFFFF ? 0xFFFFFFFF : FOCUS : TEXT);
+            h.itemView.setOnClickListener(v -> { hRow = row + 1; hItem = h.getBindingAdapterPosition(); homeOk(); });
+        }
+
+        @Override public int getItemCount() { return rows.get(row).size(); }
+    }
 
     // ======================= playing =======================
 
@@ -1012,6 +1498,7 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
                 asking.remove(id);
                 guide.put(id, g);
                 if (infoFor != null && infoFor.id.equals(id)) showInfo(infoFor);
+                if (onHome) { if (!heroes.isEmpty() && heroes.get(heroIdx).live) drawHero(); for (RecyclerView rv : rowViews) if (rv.getAdapter() != null) rv.getAdapter().notifyDataSetChanged(); }
                 LinearLayoutManager lm = (LinearLayoutManager) chList.getLayoutManager();
                 int f = lm.findFirstVisibleItemPosition(), la = lm.findLastVisibleItemPosition();
                 for (int i = Math.max(0, f); i <= la && i < curList.size(); i++) if (curList.get(i).id.equals(id)) chAdapter.notifyItemChanged(i);
@@ -1036,6 +1523,7 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
         if (root == null) return;
         root.setVisibility(full ? View.INVISIBLE : View.VISIBLE);   // nothing drawn behind the picture in full screen
         if (!full) {
+            if (onHome) showLive();
             if (curCat != null && !curCat.equals(playingCat) && playingCat != null) showCat(playingCat, false);
             ui.postDelayed(this::focusChannels, 80);
         }
