@@ -2311,10 +2311,11 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
                 for (Ch x : curList) items.put(new JSONObject().put("url", liveUrl(x.id)).put("title", x.name).put("id", x.id));
             } catch (Exception ignored) { }
             previewHint.setVisibility(View.GONE);
-            p.host = this;
-            p.hostOpen(items, pos, previewRect());
             playingCat = curCat;
             playingList = new ArrayList<>(curList);
+            playingIdx = pos;
+            p.host = this;
+            p.hostOpen(items, pos, previewRect());
         }
         setPlaying(pos);
         addRecent(c.id);
@@ -2465,8 +2466,13 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
 
     @Override public void onZap(int index) { setPlaying(index); if (index >= 0 && index < playingList.size()) addRecent(playingList.get(index).id); }
 
+    private boolean wasFull = false;
+
     @Override public void onFullscreen(boolean full) {
         if (root == null) return;
+        boolean leaving = wasFull && !full;
+        wasFull = full;
+        if (!full && !leaving) { root.setVisibility(View.VISIBLE); return; }   // a channel starting in the preview: stay put
         root.setVisibility(full ? View.INVISIBLE : View.VISIBLE);   // nothing drawn behind the picture in full screen
         NativePlayerPlugin pl = player();
         if (!full && pl != null && (!pl.hostIsLive() || screen.equals("guide"))) {
@@ -2504,6 +2510,7 @@ public class TvUiPlugin extends Plugin implements NativePlayerPlugin.Host {
     }
 
     @Override public void onClosed() {
+        wasFull = false;
         int old = playingPosInCur();
         playingIdx = -1;
         playingCat = null;
