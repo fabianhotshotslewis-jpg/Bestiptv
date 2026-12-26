@@ -1135,7 +1135,7 @@ public class NativePlayerPlugin extends Plugin {
             mp.setOnErrorListener((m, what, extra) -> { handler.post(() -> { if (mp == me) sysReconnect(url); }); return true; });
             mp.setOnCompletionListener(m -> handler.post(() -> { if (mp == me) sysReconnect(url); }));
             mp.setOnInfoListener((m, what, extra) -> {
-                if (what == android.media.MediaPlayer.MEDIA_INFO_BUFFERING_START) handler.post(() -> showBanner("Buffering…", 0));
+                if (what == android.media.MediaPlayer.MEDIA_INFO_BUFFERING_START) handler.post(() -> { showBanner("Buffering…", 0); watchBuffering(me); });
                 else if (what == android.media.MediaPlayer.MEDIA_INFO_BUFFERING_END || what == android.media.MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) handler.post(() -> { if (banner != null && "Buffering…".contentEquals(banner.getText())) banner.setVisibility(View.GONE); });
                 return false;
             });
@@ -1143,6 +1143,21 @@ public class NativePlayerPlugin extends Plugin {
         } catch (Exception e) {
             handler.post(() -> sysReconnect(url));
         }
+    }
+
+    // Some TVs never say when buffering has finished: hide the "Buffering…" note as soon as the picture is moving again
+    private void watchBuffering(final android.media.MediaPlayer me) {
+        final long[] last = { -1 };
+        final Runnable[] r = new Runnable[1];
+        r[0] = () -> {
+            if (mp != me || banner == null || banner.getVisibility() != View.VISIBLE || !"Buffering…".contentEquals(banner.getText())) return;
+            long pos = -1;
+            try { pos = me.getCurrentPosition(); } catch (Exception ignored) { }
+            if (last[0] >= 0 && pos > last[0]) { banner.setVisibility(View.GONE); return; }
+            last[0] = pos;
+            handler.postDelayed(r[0], 700);
+        };
+        handler.postDelayed(r[0], 700);
     }
 
     private void releaseMp() {
