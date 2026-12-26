@@ -1090,7 +1090,9 @@ public class NativePlayerPlugin extends Plugin {
                     if (mp != null) { try { mp.setDisplay(h); } catch (Exception ignored) { } }
                     else if (pendingSys) startSystem();
                 }
-                @Override public void surfaceChanged(android.view.SurfaceHolder h, int f, int w, int hh) { }
+                @Override public void surfaceChanged(android.view.SurfaceHolder h, int f, int w, int hh) {
+                    if (mp != null && reattachPending) { handler.removeCallbacks(sysReattach); handler.post(sysReattach); }
+                }
                 @Override public void surfaceDestroyed(android.view.SurfaceHolder h) {
                     if (mp != null) { try { mp.setDisplay(null); } catch (Exception ignored) { } }
                 }
@@ -1135,7 +1137,7 @@ public class NativePlayerPlugin extends Plugin {
             mp.setOnErrorListener((m, what, extra) -> { handler.post(() -> { if (mp == me) sysReconnect(url); }); return true; });
             mp.setOnCompletionListener(m -> handler.post(() -> { if (mp == me) sysReconnect(url); }));
             mp.setOnInfoListener((m, what, extra) -> {
-                if (what == android.media.MediaPlayer.MEDIA_INFO_BUFFERING_START) handler.post(() -> { showBanner("Buffering…", 0); watchBuffering(me); });
+                if (what == android.media.MediaPlayer.MEDIA_INFO_BUFFERING_START) handler.post(() -> { showBanner("Buffering…", 5000); watchBuffering(me); });
                 else if (what == android.media.MediaPlayer.MEDIA_INFO_BUFFERING_END || what == android.media.MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) handler.post(() -> { if (banner != null && "Buffering…".contentEquals(banner.getText())) banner.setVisibility(View.GONE); });
                 return false;
             });
@@ -1194,7 +1196,7 @@ public class NativePlayerPlugin extends Plugin {
         sysRetries++;
         reconnects++;
         if (sysRetries >= 2) showBanner("Reconnecting…", 2500);
-        handler.postDelayed(() -> { if (url.equals(sysUrl) && mp == null && sysView != null) startSystem(); }, Math.min(5000, 1000L * sysRetries));
+        handler.postDelayed(() -> { if (url.equals(sysUrl) && mp == null && sysView != null) startSystem(); }, Math.max(3000, Math.min(5000, 1000L * sysRetries)));
     }
 
     private void stopSystem() {
@@ -1224,23 +1226,30 @@ public class NativePlayerPlugin extends Plugin {
         if (bw != sysBoxW || bh != sysBoxH) {
             boolean first = sysBoxW == 0;
             sysBoxW = bw; sysBoxH = bh;
-            if (!first && sysUrl != null) {
-                // restart the stream at the new size, the same as changing channel (reliable on these TVs)
-                final String u = sysUrl;
-                handler.removeCallbacks(sysRestart);
-                sysRestartUrl = u;
-                handler.postDelayed(sysRestart, 120);
+            if (!first && mp != null) {
+                // Going full screen or back: don't reconnect (IPTV servers can refuse the new connection while the
+                // old one still counts). Instead tell the TV the new picture size and re-attach the picture to it.
+                int fw = w > 0 ? w : bw, fh = h > 0 ? h : bh;
+                try { sysView.getHolder().setFixedSize(fw, fh); } catch (Exception ignored) { }
+                reattachPending = true;
+                handler.removeCallbacks(sysReattach);
+                handler.postDelayed(sysReattach, 250);
             }
         }
     }
     private int sysBoxW = 0, sysBoxH = 0;
-    private String sysRestartUrl = null;
-    private final Runnable sysRestart = () -> {
-        if (sysRestartUrl == null || !sysRestartUrl.equals(sysUrl) || sysView == null) return;
-        // restart exactly the way a channel change does (that always brings the picture up on these TVs)
-        String o = sysOrig != null ? sysOrig : sysUrl;
-        sysRetries = 0;
-        playSystem(o);
+    private boolean reattachPending = false;
+    private final Runnable sysReattach = () -> {
+        if (!reattachPending) return;
+        reattachPending = false;
+        final android.media.MediaPlayer m = mp;
+        if (m == null || sysView == null) return;
+        try { m.setDisplay(null); } catch (Exception ignored) { }
+        handler.postDelayed(() -> {
+            if (mp != m || sysView == null) return;
+            android.view.Surface sf = sysView.getHolder().getSurface();
+            if (sf != null && sf.isValid()) { try { m.setDisplay(sysView.getHolder()); } catch (Exception ignored) { } }
+        }, 60);
     };
 
     // ---------------- lip sync ----------------
