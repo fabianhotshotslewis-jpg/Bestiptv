@@ -524,8 +524,88 @@ public class NativePlayerPlugin extends Plugin {
 
     // ---------------- internals ----------------
 
+    // ---------------- network drops ----------------
+    // When the device itself loses its connection, live TV waits for it instead of using up its retries,
+    // then restarts the channel by itself with the same player.
+    private android.net.ConnectivityManager.NetworkCallback netCb;
+    private boolean netLost = false;
+    private long netBackAt = 0;
+    private android.net.wifi.WifiManager.WifiLock wifiLock;
+
+    private boolean offline() {
+        try {
+            android.net.ConnectivityManager cm = (android.net.ConnectivityManager) getContext().getSystemService(android.content.Context.CONNECTIVITY_SERVICE);
+            return netLost || (cm != null && cm.getActiveNetwork() == null);
+        } catch (Exception e) { return netLost; }
+    }
+
+    // the provider can take a while to free the connection that was cut off: be patient just after a drop
+    private boolean justDropped() { return netBackAt > 0 && System.currentTimeMillis() - netBackAt < 90000; }
+
+    private void waitForNetwork() {
+        netLost = true;
+        showBanner("Internet connection lost. Waiting for it to come back…", 0);
+    }
+
+    private final Runnable netRestart = () -> {
+        if (box == null || !live || shifting || netLost) return;
+        if (!background && !((androidx.lifecycle.LifecycleOwner) getActivity()).getLifecycle().getCurrentState().isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) return;
+        showBanner("Connection is back. Restarting the channel…", 3000);
+        restartCurrent();
+    };
+
+    private void watchNetwork() {
+        if (netCb != null) return;
+        netLost = false;
+        netBackAt = 0;
+        try {
+            android.net.ConnectivityManager cm = (android.net.ConnectivityManager) getContext().getSystemService(android.content.Context.CONNECTIVITY_SERVICE);
+            android.net.ConnectivityManager.NetworkCallback cb = new android.net.ConnectivityManager.NetworkCallback() {
+                @Override public void onLost(android.net.Network n) {
+                    handler.post(() -> {
+                        if (box == null || netCb != this) return;
+                        netLost = true;
+                        handler.removeCallbacks(netRestart);
+                        if (live) waitForNetwork();
+                    });
+                }
+                @Override public void onAvailable(android.net.Network n) {
+                    handler.post(() -> {
+                        if (box == null || netCb != this || !netLost) return;
+                        netLost = false;
+                        netBackAt = System.currentTimeMillis();
+                        sysFailed.clear();   // those failures were the network, not the channels
+                        sysTsOnly.clear();
+                        handler.removeCallbacks(netRestart);
+                        handler.postDelayed(netRestart, 4000);
+                    });
+                }
+            };
+            cm.registerDefaultNetworkCallback(cb);
+            netCb = cb;
+        } catch (Exception ignored) { }
+        try {   // keep Wi-Fi from dozing while the TV's built-in player is in use (the IslandView player does this itself)
+            android.net.wifi.WifiManager wm = (android.net.wifi.WifiManager) getContext().getApplicationContext().getSystemService(android.content.Context.WIFI_SERVICE);
+            wifiLock = wm.createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "IslandView:live");
+            wifiLock.setReferenceCounted(false);
+        } catch (Exception ignored) { }
+    }
+
+    private void holdWifi(boolean on) {
+        try { if (wifiLock != null) { if (on) wifiLock.acquire(); else if (wifiLock.isHeld()) wifiLock.release(); } } catch (Exception ignored) { }
+    }
+
+    private void unwatchNetwork() {
+        holdWifi(false);
+        wifiLock = null;
+        if (netCb == null) return;
+        try { ((android.net.ConnectivityManager) getContext().getSystemService(android.content.Context.CONNECTIVITY_SERVICE)).unregisterNetworkCallback(netCb); } catch (Exception ignored) { }
+        netCb = null;
+    }
+
     private void ensureView() {
         if (box != null) return;
+        watchNetwork();
         passthroughFromCall();
         Activity a = getActivity();
         box = new FrameLayout(a);
@@ -669,7 +749,8 @@ public class NativePlayerPlugin extends Plugin {
                 boolean network = e.errorCode >= 2000 && e.errorCode < 3000;
                 // live TV: a channel that was playing keeps reconnecting (like other IPTV apps), with short pauses
                 // so the provider has time to free the old connection
-                if (url != null && ((live && playedOnce && retries < 30) || (network && retries < 3))) {
+                if (live && offline()) { player.stop(); waitForNetwork(); return; }
+                if (url != null && ((live && (playedOnce || justDropped()) && retries < 30) || (network && retries < 3))) {
                     retries++;
                     reconnects++;
                     if (retries >= 2) showBanner("Reconnecting…", 2500);
@@ -682,6 +763,8 @@ public class NativePlayerPlugin extends Plugin {
                     prepare(url.endsWith(".m3u8") ? url.substring(0, url.length() - 5) + ".ts" : url.substring(0, url.length() - 3) + ".m3u8", 0);
                     return;
                 }
+                JSONObject cur = items != null ? items.optJSONObject(index) : null;
+                if (cur != null) { sysFailed.remove(cur.optString("url")); sysTsOnly.remove(cur.optString("url")); }   // neither player could open it: start fresh next time
                 showBanner("This stream won't play right now.", 0);
                 JSObject d = new JSObject();
                 d.put("message", e.getErrorCodeName());
@@ -804,6 +887,7 @@ public class NativePlayerPlugin extends Plugin {
         if (player != null) player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().clearOverridesOfType(C.TRACK_TYPE_VIDEO).build());
         triedAlt = false;
         retries = 0;
+        sysRetries = 0;
         fpsCount = 0; fpsLastUs = -1; fpsPosted = false; measuredFps = 0; dropped = 0; jerkySince = 0; SteadyVideoRenderer.lateShown = 0; SteadyVideoRenderer.lateSumUs = 0; playedOnce = false; reconnects = 0;
         prepare(it.optString("url"), startMs);
         applyControllerUse();
@@ -989,6 +1073,7 @@ public class NativePlayerPlugin extends Plugin {
         handler.removeCallbacksAndMessages(null);
         stopService();
         stopRec();
+        unwatchNetwork();
         if (box == null) return;
         if (full || side) setFull(false);
         if (!hostShowing()) getBridge().getWebView().setVisibility(View.VISIBLE);
@@ -1123,6 +1208,7 @@ public class NativePlayerPlugin extends Plugin {
             mp.setDataSource(getContext(), android.net.Uri.parse(url), hdr);
             mp.setDisplay(sysView.getHolder());
             mp.setScreenOnWhilePlaying(true);
+            holdWifi(true);
             final android.media.MediaPlayer me = mp;
             mp.setOnPreparedListener(m -> handler.post(() -> {
                 if (mp != me) return;
@@ -1166,6 +1252,7 @@ public class NativePlayerPlugin extends Plugin {
         if (mp == null) return;
         android.media.MediaPlayer m = mp;
         mp = null;
+        holdWifi(false);
         releaseFx();
         try { m.reset(); } catch (Exception ignored) { }
         try { m.release(); } catch (Exception ignored) { }
@@ -1174,14 +1261,16 @@ public class NativePlayerPlugin extends Plugin {
     private void sysReconnect(String url) {
         if (sysUrl == null || !url.equals(sysUrl)) return;
         releaseMp();
-        if (!playedOnce && sysRetries >= 1 && sysOrig != null && !url.equals(sysOrig) && !sysTsOnly.contains(sysOrig)) {   // HLS wouldn't open: try MPEG-TS
+        if (offline()) { waitForNetwork(); return; }
+        boolean patient = playedOnce || justDropped();
+        if (!patient && sysRetries >= 1 && sysOrig != null && !url.equals(sysOrig) && !sysTsOnly.contains(sysOrig)) {   // HLS wouldn't open: try MPEG-TS
             sysTsOnly.add(sysOrig);
             sysRetries = 0;
             String o = sysOrig;
             handler.post(() -> playSystem(o));
             return;
         }
-        if (!playedOnce && sysRetries >= 2) {   // the TV's player can't open this channel: use the IslandView player for it
+        if (!patient && sysRetries >= 2) {   // the TV's player can't open this channel: use the IslandView player for it
             String o = sysOrig != null ? sysOrig : url;
             sysFailed.add(o);
             showBanner("Using the IslandView player for this channel", 3000);
